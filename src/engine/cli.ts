@@ -14,7 +14,7 @@ const usage = `VibeDiff ${version} · Story code reviews
 
 In T3, ask $vibediff to review your changes or a GitHub PR.
   vibediff prepare [source] [--connect]   Capture a patch for the current agent
-  vibediff finish SESSION                 Validate the filled review.json and publish
+  vibediff finish SESSION [--analysis FILE]  Validate review.json or the specified draft
   vibediff verify SESSION --scenario N -- PROGRAM [ARGS...]
                                          Run a trusted local probe for both sides
   vibediff preview SESSION --json         Start a private reader for T3's browser pane
@@ -42,11 +42,11 @@ Reviewers (local source inventory by default)
   --model NAME                 Opt in to a Codex CLI review
   --review-thread ID           Opt in to a different T3 thread for generation
   --connect                    Pin line questions to T3CODE_THREAD_ID at launch
-  --analysis FILE              Use a completed JSON file with finish
   --goal TEXT                  Requirement to check against the patch (repeatable)
 
 Output
   --out FILE                   Write a new, standalone HTML file without discussions
+  --embedded                   Fixed-height HTML with review, finish or export
   --open                       Open in the default browser (private listener with --callers)
   --no-serve                   Publish a connected review for the native T3 app
   --port N                     Loopback browser listener port (default random)
@@ -323,10 +323,10 @@ main().catch(error => {
     error instanceof z.ZodError
       ? error.issues
           .slice(0, 10)
-          .map(issue => issue.path.join('.') + ' ' + issue.message)
+          .map(issue => (issue.path.join('.') + ' ' + issue.message).trimStart())
           .join('\n')
       : error.message;
-  if (previewChild) previewChild({ error: message });
+  if (previewChild && process.connected) previewChild({ error: message });
   else console.error('VibeDiff · ' + message);
   process.exitCode = 1;
 });

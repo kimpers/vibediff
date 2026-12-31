@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -48,7 +49,7 @@ if (event.name==='t3') {
     if (behavior==='unreadable') { console.log('private provider response'); process.exit(1); }
     if (behavior==='waiting') { print({threadId,status:'waiting'}); process.exit(2); }
     if (behavior==='in-flight') {
-      setTimeout(() => print({threadId,status:'completed',reply:'late reply'}), 3000);
+      setInterval(() => {}, 60_000); // Remain pending until the listener aborts the turn.
       return;
     }
     if (event.schema?.properties.replies) {
@@ -118,9 +119,26 @@ if (event.name==='t3') {
     const stdout = createInterface({ input: child.stdout });
     const line = (await stdout[Symbol.asyncIterator]().next()).value;
     if (!line) throw new Error(details || 'No URL returned by serve');
-    const { url } = JSON.parse(line);
+    const { url }: { url: string } = JSON.parse(line);
+    const request = (route: string, body?: unknown, headers?: Record<string, string>) =>
+      fetch(
+        url + route,
+        body === undefined
+          ? {}
+          : {
+              method: 'POST',
+              headers: { origin: new URL(url).origin, 'content-type': 'application/json', ...headers },
+              body: JSON.stringify(body),
+            }
+      );
     return {
-      url: url as string,
+      url,
+      request,
+      async json(route: string, body?: unknown, status = 200) {
+        const response = await request(route, body);
+        assert.equal(response.status, status);
+        return response.json();
+      },
       close: async () => {
         if (child.exitCode === null) {
           const closed = once(child, 'close');

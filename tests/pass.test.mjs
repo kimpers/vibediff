@@ -15,28 +15,24 @@ test('a second pass preserves matched discussions, rechecks findings and never t
   const first = h.finish(false);
   const initial = await h.serve(first.session);
   t.after(initial.close);
-  const post = async (route, body) => {
-    const result = await fetch(initial.url + route, {
-      method: 'POST',
-      body: JSON.stringify(body),
-      headers: { origin: new URL(initial.url).origin, 'content-type': 'application/json' },
-    });
-    assert.equal(result.status, 200);
-  };
-  const original = await (await fetch(initial.url + 'data')).json();
+  const original = await initial.json('data');
   const rows = original.report.files[0].rows;
   const offset = rows.findIndex(r => r.text.includes('>= size'));
   for (const [id, row] of [
     ['a', 1],
     ['b', offset],
   ]) {
-    await post('comment', {
+    await initial.json('comment', {
       id: id.repeat(32),
       range: { file: 'f2', start: row, end: row },
       question: 'private note ' + id,
     });
   }
-  await post('progress', { viewed: ['f1', 'f2'], flagged: ['f2'], resolved: ['a'.repeat(32), 'b'.repeat(32)] });
+  await initial.json('progress', {
+    viewed: ['f1', 'f2'],
+    flagged: ['f2'],
+    resolved: ['a'.repeat(32), 'b'.repeat(32)],
+  });
   const patch = join(h.cwd, 'updated.diff');
   const added = 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-before\n+after\n';
   writeFileSync(
@@ -73,7 +69,7 @@ test('a second pass preserves matched discussions, rechecks findings and never t
   assert.doesNotMatch(readFileSync(file, 'utf8'), /private note|detached\.json/);
   const next = await h.serve(second.session);
   t.after(next.close);
-  const data = await (await fetch(next.url + 'data')).json();
+  const data = await next.json('data');
   assert.deepEqual(data.progress, { viewed: ['f2'], flagged: ['f3'], resolved: ['a'.repeat(32)] });
   assert.equal(data.messages.length, 1);
   assert.deepEqual(data.messages[0].range, { file: 'f3', start: 2, end: 2 });
@@ -81,7 +77,7 @@ test('a second pass preserves matched discussions, rechecks findings and never t
   assert.match(data.detached[0].excerpt, />= size/);
   assert.equal(data.report.followUps[0].status, 'Addressed');
   assert.deepEqual(data.report.since.files[2].rows, [0, offset + 1]);
-  assert.equal((await (await fetch(initial.url + 'state')).json()).messages.length, 2);
+  assert.equal((await initial.json('state')).messages.length, 2);
 
   writeFileSync(patch, '');
   const reverted = h.run('--since', first.session, '--patch', patch);

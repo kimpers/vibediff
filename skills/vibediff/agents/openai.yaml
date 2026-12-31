@@ -1,4 +1,4 @@
 interface:
   display_name: "VibeDiff"
-  short_description: "Review a Git diff or pull request as a Story in T3"
-  default_prompt: "Use $vibediff to review my local changes and open the Story in this T3 thread."
+  short_description: "Review a diff or pull request in T3 or local HTML"
+  default_prompt: "Use $vibediff to review my local changes and show me the Story."

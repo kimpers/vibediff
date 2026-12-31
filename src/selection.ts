@@ -1,5 +1,5 @@
-export type Range<Id extends string = string> = {
-  file: Id;
+export type Range = {
+  file: string;
   start: number;
   end: number;
   side?: 'old' | 'new';
@@ -15,17 +15,28 @@ export const commentRules = {
   requestsEdits: ({ kind }: { kind: string }) => kind === 'Request change' || kind === 'Write test',
 };
 
+export function pending(m: { local?: boolean; answer?: string; error?: string }) {
+  return !m.local && !m.answer && !m.error;
+}
+
 export function selectionRows<R extends Row>(rows: R[], { start, end, side }: Range) {
   return rows.slice(start, end + 1).filter(row => !side || row[side] !== null);
 }
 
+export function lineLabel(side: 'old' | 'new', line: number) {
+  return (side === 'old' ? 'old L' : 'L') + line;
+}
+
 export function label(rows: Row[], { start, end, side }: Range) {
-  const at = (row: Row) => (row.new && !(side === 'old' && row.old) ? 'L' + row.new : 'old L' + row.old);
+  const at = (row: Row) =>
+    row.new && !(side === 'old' && row.old) ? lineLabel('new', row.new) : lineLabel('old', row.old!);
   return at(rows[start]) + (start === end ? '' : '–' + at(rows[end]));
 }
 
+export function formatRow(r: Row) {
+  return [r.old ?? '', r.new ?? '', r.old === null ? '+' : r.new === null ? '-' : ' ', r.text].join('\t');
+}
+
 export function quote(rows: Row[], range: Range) {
-  return selectionRows(rows, range)
-    .map(r => [r.old ?? '', r.new ?? '', r.old === null ? '+' : r.new === null ? '-' : ' ', r.text].join('\t'))
-    .join('\n');
+  return selectionRows(rows, range).map(formatRow).join('\n');
 }

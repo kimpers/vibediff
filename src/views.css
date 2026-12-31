@@ -31,7 +31,6 @@
 #vibediff .filter-input:focus-within { border-color: var(--brand) }
 #vibediff .filter-input input:focus-visible { outline: none }
 #vibediff .no-match { text-align: center; padding: 16px; color: var(--quiet) }
-#vibediff .no-match button { display: block; margin: auto; color: var(--brand) }
 @media (max-width: 1150px) {
   #vibediff .story { --rail: 218px }
   #vibediff .paper { width: calc(100% - 84px); padding-top: 30px }

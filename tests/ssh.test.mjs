@@ -22,6 +22,9 @@ test('a late close from a failed SSH handshake leaves the replacement connection
     this.onclose?.();
   });
   t.mock.method(Client.prototype, 'callTool', async () => ({ structuredContent: { messages: [] } }));
+  await assert.rejects(overSsh('bad host', 'a'.repeat(32), 'test'), /SSH config alias/);
+  await assert.rejects(overSsh('test-harness', 'wrong-session', 'test'), /VibeDiff review/);
+  assert.equal(attempts, 0);
   const remote = await overSsh('test-harness', 'a'.repeat(32), 'test');
   const failed = assert.rejects(remote.reader.data(), /Cannot reach VibeDiff/);
   await closing.promise;
@@ -106,24 +109,7 @@ test(
         ].join('\n') + '\n'
       );
       listener = await local.serve(session, '--ssh', 'test-harness');
-      const { url } = listener;
-      const json = async (route, body, status = 200) => {
-        const res = await fetch(
-          url + route,
-          body
-            ? {
-                method: 'POST',
-                headers: {
-                  origin: new URL(url).origin,
-                  'content-type': 'application/json',
-                },
-                body: JSON.stringify(body),
-              }
-            : {}
-        );
-        assert.equal(res.status, status);
-        return res.json();
-      };
+      const { json } = listener;
       const data = await json('data');
       assert.equal(data.thread, 'Gallery task');
       assert.equal(data.report.files[0].path, 'src/page.ts');

@@ -24,7 +24,7 @@ export function Stats({ item }: { item: { added: number; removed: number } }) {
 }
 
 // Align replacement blocks without renumbering the original unified patch.
-function align(rows: Row[]) {
+function align(rows: PatchRow[]) {
   const pairs: [number | null, number | null][] = [];
   let i = 0;
   while (i < rows.length) {
@@ -44,24 +44,22 @@ function align(rows: Row[]) {
   return pairs;
 }
 
-type Row = PatchRow & { html?: string };
-
-type Props<Id extends string> = {
-  item: { id: Id; path: string; kind: string; rows: Row[]; added: number; removed: number };
-  current?: { range: Range<Id>; text: string };
-  target?: { file: Id; range?: Range<Id>; action?: string };
-  draft: (id: Id, range?: Range<Id>, text?: string) => void;
+type Props = {
+  item: { id: string; path: string; kind: string; rows: PatchRow[]; added: number; removed: number };
+  current?: Range;
+  target?: { file: string; range?: Range; action?: string };
+  draft: (range?: Range) => void;
   notes: number;
   attachment: (end: number) => ComponentChildren;
-  composer: (range: Range<Id>, close: () => void) => ComponentChildren;
+  composer: (range: Range, close: () => void) => ComponentChildren;
   risks?: (index: number) => { label: string; open: () => void }[] | undefined;
   decoration?: (index: number, side?: 'old' | 'new') => ComponentChildren;
   revised?: Set<number>;
-  code?: (text: string) => ComponentChildren;
+  code: (text: string) => ComponentChildren;
   defer?: boolean;
 };
 
-export function Patch<Id extends string>({
+export function Patch({
   item,
   current,
   target,
@@ -74,18 +72,17 @@ export function Patch<Id extends string>({
   revised,
   code,
   defer,
-}: Props<Id>) {
-  type Selection = Range<Id>;
+}: Props) {
   const { id, rows } = item;
   const [open, setOpen] = useState(item.kind === 'Critical' || !!current);
   const [split, setSplit] = useState(false);
   const [wrap, setWrap] = useState(true);
-  const [marked, setMarked] = useState<Selection | undefined>();
-  const [drag, setDrag] = useState<Selection | undefined>();
+  const [marked, setMarked] = useState<Range | undefined>();
+  const [drag, setDrag] = useState<Range | undefined>();
   const anchor = useRef<number | null>(null);
-  const column = useRef<Selection['side']>(undefined);
+  const column = useRef<Range['side']>(undefined);
   const down = useRef<number | null>(null);
-  const active = drag ?? marked ?? current?.range;
+  const active = drag ?? marked ?? current;
   const highlighted = active && new Set(selectionRows(rows, active));
   const firstOld = split ? rows.findIndex(row => row.old !== null) : 0;
   const firstNew = split ? rows.findIndex(row => row.new !== null) : 0;
@@ -116,11 +113,11 @@ export function Patch<Id extends string>({
     if (!target?.range || target.file !== id) return;
     setOpen(true);
     if (target.action === 'ask') {
-      draft(id, target.range, current?.text);
+      draft(target.range);
     } else setMarked(target.range);
   }, [target]);
 
-  function range(a: number, b: number): Selection {
+  function range(a: number, b: number): Range {
     const col = column.current;
     const side = col && rows[a][col] && rows[b][col] ? col : undefined;
     return { file: id, side, start: Math.min(a, b), end: Math.max(a, b) };
@@ -128,13 +125,13 @@ export function Patch<Id extends string>({
   function select(index: number, extend: boolean) {
     if (!extend || anchor.current === null) anchor.current = index;
     setMarked(undefined);
-    draft(id, range(anchor.current, index), current?.text);
+    draft(range(anchor.current, index));
   }
   function indexAt(x: number, y: number) {
     const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-row]');
     return hit && grid.current?.contains(hit) ? Number(hit.dataset.row) : null;
   }
-  function start(e: PointerEvent, index: number, side: Selection['side']) {
+  function start(e: PointerEvent, index: number, side: Range['side']) {
     if (e.button !== 0 || !e.isPrimary) return;
     if (e.pointerType === 'touch' && !(e.target as HTMLElement).closest('button')) return;
     e.preventDefault();
@@ -226,7 +223,7 @@ export function Patch<Id extends string>({
           )}
           <b>{!row.old ? '+' : !row.new ? '−' : ' '}</b>
         </button>
-        {code ? <code>{code(row.text)}</code> : <code dangerouslySetInnerHTML={{ __html: row.html || ' ' }} />}
+        <code>{code(row.text)}</code>
         {decoration?.(index, side)}
         {row.noNewline && (
           <span class="eof" title="No newline at end of file">
@@ -256,9 +253,9 @@ export function Patch<Id extends string>({
       <>
         {[...new Set(indices)].map(i => i !== null && attachment(i))}
         {current &&
-          indices.includes(current.range.end) &&
-          composer(current.range, () => {
-            draft(id);
+          indices.includes(current.end) &&
+          composer(current, () => {
+            draft();
             anchor.current = null;
           })}
       </>

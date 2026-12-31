@@ -15,5 +15,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "tests", "playwright.config.ts", "sample"]
+  "include": ["src", "tests", "playwright.config.ts"]
 }

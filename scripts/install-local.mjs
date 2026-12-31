@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +13,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -35,6 +37,10 @@ const links = [
 const mcp = { command: bin, args: ['mcp'] };
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const info = path => lstatSync(path, { throwIfNoEntry: false });
+const manifest = directory => {
+  const path = join(directory, 'package.json');
+  return existsSync(path) ? json(path) : undefined;
+};
 
 function linkStatus(path, target) {
   const entry = info(path);
@@ -46,7 +52,7 @@ function linkStatus(path, target) {
     // Previous releases also documented npm install --global --prefix ~/.local.
     const previous = join(home, '.local/lib/node_modules/vibediff');
     const linked = join(previous, target === launcher ? 'dist/cli.mjs' : 'skills/vibediff');
-    if (existing === linked && json(join(previous, 'package.json')).name === 'vibediff') return 'legacy';
+    if (existing === linked && manifest(previous)?.name === 'vibediff') return 'legacy';
   }
   throw new Error('Refusing to replace an unrelated installation at ' + path);
 }
@@ -105,7 +111,7 @@ async function latest() {
 
 function install(bytes, version, digest) {
   for (const pair of links) linkStatus(...pair);
-  if (info(pkg) && (!info(pkg).isDirectory() || json(join(pkg, 'package.json')).name !== 'vibediff'))
+  if (info(pkg) && (!info(pkg).isDirectory() || manifest(pkg)?.name !== 'vibediff'))
     throw new Error('Refusing to replace an unrelated package at ' + pkg);
   mkdirSync(dirname(pkg), { recursive: true });
   const staging = mkdtempSync(join(prefix, '.install-'));
@@ -121,30 +127,43 @@ function install(bytes, version, digest) {
     const script = '#!/bin/sh\nexec ' + quote(process.execPath) + ' ' + quote(cli) + ' "$@"\n';
     const pending = join(staging, 'launcher');
     writeFileSync(pending, script, { mode: 0o755 });
-    for (const [path, target] of links) {
-      const current = linkStatus(path, target);
-      if (current === 'ready') continue;
-      mkdirSync(dirname(path), { recursive: true });
-      const parent = realpathSync(dirname(path));
-      const link = relative(parent, target);
-      if (current === 'legacy') {
-        // The skills directory can be on a different filesystem from the package.
-        const replacement = join(parent, '.vibediff-' + process.pid);
-        symlinkSync(link, replacement);
-        try {
-          renameSync(replacement, path);
-        } catch (error) {
-          rmSync(replacement);
-          throw error;
-        }
-      } else symlinkSync(link, path);
-    }
+    const priorLauncher = join(staging, 'previous-launcher');
+    if (info(launcher)) linkSync(launcher, priorLauncher);
+    const changed = [];
     // No download, extraction or validation while the old package is displaced.
     if (info(pkg)) renameSync(pkg, backup);
     try {
       renameSync(next, pkg);
       renameSync(pending, launcher);
+      for (const [path, target] of links) {
+        const current = linkStatus(path, target);
+        if (current === 'ready') continue;
+        mkdirSync(dirname(path), { recursive: true });
+        const parent = realpathSync(dirname(path));
+        const link = relative(parent, target);
+        const before = current === 'legacy' ? readlinkSync(path) : undefined;
+        if (before) {
+          // The skills directory can be on a different filesystem from the package.
+          const replacement = join(parent, '.vibediff-' + process.pid);
+          symlinkSync(link, replacement);
+          try {
+            renameSync(replacement, path);
+          } catch (error) {
+            rmSync(replacement);
+            throw error;
+          }
+        } else symlinkSync(link, path);
+        changed.push({ path, before });
+      }
     } catch (error) {
+      for (const { path, before } of changed.reverse()) {
+        rmSync(path);
+        if (before) symlinkSync(before, path);
+      }
+      if (!info(pending)) {
+        if (info(priorLauncher)) renameSync(priorLauncher, launcher);
+        else rmSync(launcher);
+      }
       if (!info(next)) renameSync(pkg, next);
       if (info(backup)) renameSync(backup, pkg);
       throw error;
@@ -161,12 +180,13 @@ async function main() {
   const { values } = parseArgs({
     options: { local: bool, doctor: bool, check: bool, json: bool },
   });
-  const installed = existsSync(join(pkg, 'package.json')) ? json(join(pkg, 'package.json')).version : undefined;
+  const installed = manifest(pkg)?.version;
   const report = (status, version, extra = {}) => {
     const command = (process.env.PATH ?? '')
       .split(':')
+      .filter(Boolean)
       .map(dir => join(dir, 'vibediff'))
-      .find(existsSync);
+      .find(path => statSync(path, { throwIfNoEntry: false })?.isFile());
     const onPath = !!command && realpathSync(command) === launcher;
     if (values.json) return console.log(JSON.stringify({ status, version, ...extra, bin, skill, onPath, mcp }));
     console.log('VibeDiff ' + version + ' · ' + status);

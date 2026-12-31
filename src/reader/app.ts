@@ -37,7 +37,7 @@ async function load(session: string) {
       comment: comment => call('vibediff_comment', { comment }),
       batch: async batch => (await call<{ messages: Exchange[] }>('vibediff_batch', { batch })).messages,
       state: () => call('vibediff_state'),
-      save: progress => call('vibediff_save', { progress }),
+      save: (progress, previous) => call('vibediff_save', { progress, previous }),
       open: async url => {
         const result = await app.openLink({ url });
         if (result.isError) throw new Error('The link could not be opened in T3.');

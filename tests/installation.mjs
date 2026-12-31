@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, readlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -22,7 +22,7 @@ test('a packaged installation works from a symlinked home without a checkout or 
       encoding: 'utf8',
       stdio: 'pipe',
     });
-  install();
+  assert.equal(JSON.parse(install()).status, 'Installed');
   const { mcp: config } = JSON.parse(install());
   const cli = join(home, '.local/bin/vibediff');
   const env = { HOME: home, PATH: '' };
@@ -133,6 +133,12 @@ test('upgrading the legacy launcher repairs the skill and refuses to overwrite a
   assert.equal(readFileSync(bin, 'utf8'), 'unrelated');
   rmSync(bin);
   symlinkSync(join(pkg, 'dist/cli.mjs'), bin);
+  const launcher = join(home, '.local/share/vibediff/vibediff');
+  mkdirSync(launcher);
+  assert.throws(bootstrap);
+  assert.equal(readlinkSync(bin), join(pkg, 'dist/cli.mjs'));
+  assert.equal(JSON.parse(readFileSync(join(pkg, 'package.json'))).version, '0.2.0');
+  rmSync(launcher, { recursive: true });
   const installed = bootstrap(resolve('dist/install.mjs'));
   assert.equal(installed.previous, '0.2.0');
   assert.equal(run('--version'), version);
@@ -143,11 +149,12 @@ test('the installer migrates both links from the documented user-level npm prefi
   const { home, bin, bootstrap, run } = release(t);
   const previous = join(home, '.local/lib/node_modules/vibediff');
   mkdirSync(join(previous, 'skills/vibediff'), { recursive: true });
-  writeFileSync(join(previous, 'package.json'), JSON.stringify({ name: 'vibediff', version: '0.2.0' }));
   mkdirSync(join(home, '.local/bin'), { recursive: true });
   symlinkSync('../lib/node_modules/vibediff/dist/cli.mjs', bin);
   mkdirSync(join(home, '.agents/skills'), { recursive: true });
   symlinkSync(join(previous, 'skills/vibediff'), join(home, '.agents/skills/vibediff'));
+  assert.throws(bootstrap, /unrelated installation/);
+  writeFileSync(join(previous, 'package.json'), JSON.stringify({ name: 'vibediff', version: '0.2.0' }));
   bootstrap();
   assert.equal(JSON.parse(run('doctor', '--json')).status, 'Ready');
   assert.equal(JSON.parse(readFileSync(join(previous, 'package.json'))).version, '0.2.0');

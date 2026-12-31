@@ -5,7 +5,9 @@ description: Generate or reopen a VibeDiff Story for Git, a patch or a GitHub pu
 
 # VibeDiff
 
-Work on the machine running the T3 harness. Use the current conversation for context. Do not start another thread or send a turn to yourself. The person reviewing the Story decides when to send a question.
+Use the current conversation for context. Do not start another thread or send a turn to yourself. The person reviewing the Story decides when to send a question.
+
+In T3 Code, work on the harness that started the review. In standalone Claude Code, Pi, Codex or another local agent, follow **Review changes** without `--connect` and return the portable HTML. Skip T3 tools and registration outside T3. If `vibediff` is missing from PATH, use `"$HOME/.local/bin/vibediff"`.
 
 ## Open an existing Story
 
@@ -17,17 +19,18 @@ When asked to reopen a session, reuse it and follow **Display the Story** below.
 
 ## Setup and updates
 
-Only use this section for an explicit request to install, configure, check or update VibeDiff itself. A new pass on a Story never triggers an upgrade. Use `"$HOME/.local/bin/vibediff"` if the CLI is missing from PATH.
+Only use this section for an explicit request to install, configure, check or update VibeDiff itself. A new pass on a Story never triggers an upgrade.
 
 1. For `$vibediff update`, run `vibediff update --json`. For a missing installation or one before 0.3, run `curl -fsSL https://github.com/kimpers/vibediff/releases/latest/download/install.mjs | node` with pipefail enabled. For a check only, run `vibediff update --check --json` or `vibediff doctor --json` as requested and stop without changing settings.
-2. For `$vibediff setup` or after installing or updating, run `"$HOME/.local/bin/vibediff" doctor --json`. Confirm `status` is `Ready`. Read the environment’s servers with `t3_mcp_servers_read`. If the `vibediff` entry is missing, disabled or points elsewhere, use `t3_mcp_server_update` with name `vibediff` and server fields `enabled: true` plus the exact `command` and `args` from `mcp` in the doctor output. Omit `projectId`. Preserve the entry’s existing environment variables and leave other entries alone. Never edit T3 settings files.
-3. Read back the environment entry and verify the command and arguments. Report the version and whether registration was verified. If the tools are unavailable, say what remains unverified. If the provider cached its tools or an older server, let the user know a fresh T3 session may be needed. Never send a live comment to test setup.
-
-If the shell lacks `~/.local/bin` on PATH, use the absolute command returned by doctor for subsequent review steps.
+2. For setup or after installing or updating, run `"$HOME/.local/bin/vibediff" doctor --json`. Confirm `status` is `Ready`. Outside T3, report the installed version and stop here.
+3. In T3, read the environment’s servers with `t3_mcp_servers_read`. If the `vibediff` entry is missing, disabled or points elsewhere, use `t3_mcp_server_update` with name `vibediff` and server fields `enabled: true` plus the exact `command` and `args` from `mcp` in the doctor output. Omit `projectId`. Preserve the entry’s existing environment variables and leave other entries alone. Never edit T3 settings files.
+4. Read back the environment entry and verify the command and arguments. Report the version and whether registration was verified. If the tools are unavailable, say what remains unverified. If the provider cached its tools or an older server, let the user know a fresh T3 session may be needed. Never send a live comment to test setup.
 
 ## Display the Story
 
-**Default** — Call the VibeDiff MCP tool `vibediff_open` with the finished session. Keep the inline card as the default even on remote harnesses. Do not start a listener for a card. T3 confirms each write. Source & connection has a copyable request to continue in the T3 browser.
+**Outside T3 or for a portable copy**, link the `file` returned by `finish` or `review`. To reopen it, run `vibediff export SESSION --json` and link the returned file. Notes stay in the browser. Give the user the session ID for a later pass.
+
+**In T3**, call the VibeDiff MCP tool `vibediff_open` with the finished session. Keep the inline card as the default even on remote harnesses. Do not start a listener for a card. T3 confirms each write. Source & connection has a copyable request to continue in the T3 browser.
 
 **Only when the user asks for the T3 browser or browser pane** — Use the following steps for one-click comments. The user can ask for this view when creating or reopening a Story.
 
@@ -39,7 +42,7 @@ The browser shares the saved discussion, progress and original destination. Send
 
 ## Review changes
 
-1. Capture once with `vibediff prepare --connect --callers --json`. T3 supplies the return address. For an offline request or outside T3, omit `--connect`. Never invent an ID. The default compares tracked changes with HEAD. Append the applicable source arguments.
+1. In T3, capture once with `vibediff prepare --connect --callers --json`. T3 supplies the return address. For an offline request or outside T3, use `vibediff prepare --json`. Never invent an ID. The default compares tracked changes with HEAD. Append the applicable source arguments.
    - Reconstruct the user's original goals and agreed constraints from this conversation. Add one shell-quoted `--goal TEXT` per requirement, before any path separator. Use short faithful summaries suitable for the artifact. Omit private details, raw conversation, credentials and speculative goals. On subsequent passes the previous goals carry forward unless replaced as a set.
    - `--callers` looks for candidate references beyond the patch. For a patch-only review, a request to avoid extra reads, or an intentionally restricted source scope, omit it. Portable copies include only patch context.
    - Use `--pr URL` or `--pr OWNER/REPO#NUMBER` for a GitHub PR.
@@ -53,6 +56,6 @@ The browser shares the saved discussion, progress and original destination. Send
 4. Run the returned finish command with `--json`. If validation fails, correct the review against the same snapshot. Do not hand-edit the captured patch or rendered HTML.
 5. Follow **Display the Story** with the finished session. Keep the summary short and identify the most important finding and any coverage limits. Preserve the session for reopening.
 
-If the user explicitly chooses a different reviewer, use `vibediff review` with the same source options, `--connect` in T3, `--no-serve --json`, and either `--model NAME` or `--review-thread ID`. On a validation error, correct the saved draft against the numbered request and finish the same session. Do not start a second generation request. Open the returned session. Line comments still go to this thread.
+If the user explicitly chooses a different reviewer, use `vibediff review` with the same source options, `--connect` in T3, `--no-serve --json`, and either `--model NAME` for Codex CLI or `--review-thread ID` for another T3 thread. On a validation error, correct the saved draft against the numbered request and finish the same session. Do not start a second generation request. Display the returned Story. Connected comments still go to the invoking thread.
 
-If the inline MCP tool is unavailable, explain that the portable fallback saves local notes only. Where T3 HTML rendering is available, run `vibediff export SESSION --embedded --json`, then use `html_preview` and `html_render` with the returned file path. Link the normal portable HTML for local use. For a connected browser the user can run `vibediff serve SESSION --open` locally or `vibediff serve SESSION --ssh HOST --open` on their computer for an SSH harness. Do not expose a public listener. Never post a review to GitHub.
+If T3 lacks the inline MCP tool, explain that the portable fallback saves local notes only. Where T3 HTML rendering is available, run `vibediff export SESSION --embedded --json`, then use `html_preview` and `html_render` with the returned file path. Link the normal portable HTML for local use. For a connected browser the user can run `vibediff serve SESSION --open` locally or `vibediff serve SESSION --ssh HOST --open` on their computer for an SSH harness. Do not expose a public listener. Never post a review to GitHub.

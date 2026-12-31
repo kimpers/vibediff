@@ -27,13 +27,12 @@ import 'prismjs/components/prism-yaml.js';
 import type { Draft, Exchange, Question, Report } from '../engine/session';
 import { CommentKind, messageId } from './Batch';
 import type { SymbolMatch } from './Changes';
-import { commentRules, label, type Range } from '../selection';
+import { commentRules, label, pending, type Range } from '../selection';
 import { Patch } from '../Patch';
 
 type File = Report['files'][number];
 type Thread = { root: string; range: Range; entries: Exchange[] };
 export type Target = { file: string; range?: Range; root?: string; action?: string };
-export const pending = (m: Exchange) => !m.local && !m.answer && !m.error;
 export function group(messages: Exchange[]) {
   const threads = new Map<string, Thread>();
   for (const m of messages) {
@@ -105,6 +104,9 @@ function Composer({ file, thread, range, root, send, close, draft, change, stage
   const [busy, waiting] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const message = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    message.current = null;
+  }, [range.start, range.end, range.side]);
   useLayoutEffect(() => {
     input.current!.focus({ preventScroll: true });
     input.current!.closest('.composer')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -316,7 +318,7 @@ export const DiscussionDiff = memo(function DiscussionDiff({
   revised,
 }: DiffProps) {
   const text = useRef('');
-  const [draft, set] = useState<{ range: Range; text: string }>();
+  const [draft, setDraft] = useState<Range>();
   const code = useMemo(() => syntax(file.path), [file]);
   const newRows = useMemo(() => revised && new Set(revised), [revised]);
   const locations = useMemo(() => {
@@ -371,9 +373,9 @@ export const DiscussionDiff = memo(function DiscussionDiff({
           </button>
         );
       }}
-      draft={(_, range) => {
+      draft={range => {
         if (!range) text.current = '';
-        set(range ? { range, text: text.current } : undefined);
+        setDraft(range);
       }}
       risks={index => risks.get(index)?.map(hit => ({ label: hit.title, open: () => finding(hit) }))}
       attachment={end => (

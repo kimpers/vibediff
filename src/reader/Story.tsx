@@ -30,9 +30,9 @@ import {
 } from 'lucide-preact';
 import type { Bridge } from './bridge';
 import type { Draft, Progress, Question, ReaderData, Report } from '../engine/session';
-import { commentRules, label, quote } from '../selection';
+import { commentRules, label, lineLabel, pending, quote } from '../selection';
 import { Stats } from '../Patch';
-import { DiscussionDiff, group, pending, type Target } from './Discussions';
+import { DiscussionDiff, group, type Target } from './Discussions';
 import { Architecture, CopyText, Finding, TestNames, TestSearch } from './Evidence';
 import { Behavior, Callers, EarlierNotes, Intent, LastPass, type SymbolMatch } from './Changes';
 import { messageId, ReviewDrafts, type LocalDraft } from './Batch';
@@ -265,7 +265,9 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
     [files]
   );
   const [progress, setProgress] = useState(data.progress);
-  const [saved, setSaved] = useState(data.progress);
+  const saved = useRef(data.progress);
+  const latest = useRef(progress);
+  latest.current = progress;
   const [saving, setSaving] = useState(false);
   const [messages, setMessages] = useState(data.messages);
   const [panel, show] = useState<Panel>();
@@ -283,16 +285,17 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
     return byFile;
   }, [batch]);
   const editDrafts = useCallback(() => show('drafts'), []);
+  const full = batch.comments.length >= commentRules.batchSize;
   const stage = useCallback(
     (draft: Draft, open: boolean) => {
-      if (batch.comments.length >= commentRules.batchSize)
+      if (full)
         throw new Error(
           'Submit or remove a draft before adding more. A review holds ' + commentRules.batchSize + ' comments.'
         );
       queue(current => ({ id: messageId(), comments: [...current.comments, { ...draft, key: messageId() }] }));
       if (open) show('drafts');
     },
-    [batch.comments.length]
+    [full]
   );
   const [target, setTarget] = useState<Target>();
   const [active, read] = useState('top');
@@ -324,7 +327,7 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
   const { viewed, flagged, resolved } = progress;
   const openNotes = topics.filter(t => !resolved.includes(t.root)).length + flagged.length;
   const first = visibleFiles.find(f => !viewed.includes(f.id));
-  const dirty = progress !== saved;
+  const dirty = progress !== saved.current;
   const waiting = messages.some(pending);
 
   function jump(t: Target) {
@@ -371,8 +374,14 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
     setSaving(true);
     const queued = saves.current.then(async () => {
       try {
-        await bridge.save(next);
-        setSaved(next);
+        const result = await bridge.save(next, saved.current);
+        // A newer toggle may already be queued. It was made relative to
+        // this view's last submission, before the other view's changes.
+        saved.current = next;
+        if (result?.progress && latest.current === next) {
+          saved.current = result.progress;
+          setProgress(result.progress);
+        }
         saveFailed('');
         if (bridge.mode === 't3') notify('Review progress saved');
       } catch (err) {
@@ -391,7 +400,7 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
   }, []);
   // The MCP host asks for consent on writes, so save progress there only on request.
   useLayoutEffect(() => {
-    if (bridge.mode !== 't3' && progress !== data.progress) save(progress);
+    if (bridge.mode !== 't3' && dirty) save(progress);
   }, [progress]);
   const resolve = useCallback((id: string) => toggle('resolved', id), [toggle]);
   const send = useCallback(
@@ -422,7 +431,16 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
   }
   async function refresh() {
     try {
+      const base = saved.current;
       const state = await bridge.state();
+      if (
+        latest.current === base &&
+        saved.current === base &&
+        JSON.stringify(base) !== JSON.stringify(state.progress)
+      ) {
+        saved.current = state.progress;
+        setProgress(state.progress);
+      }
       setMessages(current => {
         const all = new Map(current.map(m => [m.id, m]));
         let changed = false;
@@ -565,9 +583,7 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
                   <button key={j} onClick={() => show(f)}>
                     <CircleAlert />
                     {f.title}
-                    <span>
-                      {f.side === 'old' ? 'old ' : ''}L{f.line}
-                    </span>
+                    <span>{lineLabel(f.side, f.line)}</span>
                   </button>
                 ))}
               </div>
@@ -699,8 +715,15 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
     );
   }
 
+  const title = !panel
+    ? ''
+    : typeof panel === 'string'
+      ? names[panel]
+      : 'definition' in panel
+        ? 'Explore callers'
+        : 'Review finding';
   return (
-    <div class="workspace mode-story product">
+    <div class="workspace product">
       <header class="global">
         <div class="story-bar">
           <button class="brand" onClick={goTop} aria-label="VibeDiff overview">
@@ -922,13 +945,8 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
       </main>
       {panel && (
         <Dialog
-          name={
-            typeof panel === 'string'
-              ? names[panel]
-              : 'definition' in panel
-                ? 'Explore callers'
-                : 'Review finding'
-          }
+          key={title}
+          name={title}
           close={() => {
             if (!submitting) show(undefined);
           }}

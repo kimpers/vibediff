@@ -12,18 +12,13 @@ import {
 } from 'lucide-preact';
 import type { Draft, ReaderData, Report } from '../engine/session';
 import type { Target } from './Discussions';
-import { CopyText, TestRequest } from './Evidence';
+import { lineLabel } from '../selection';
+import { anchor, CopyText, TestRequest } from './Evidence';
 
 type Position = { file: string; line: number; side: 'new' | 'old' };
 type Reader = { report: Report; jump: (target: Target) => void };
 type Case = Report['scenarios'][number];
 export type SymbolMatch = NonNullable<Report['impact']>['symbols'][number];
-
-function selection(report: Report, source: Position) {
-  const file = report.files.find(f => f.id === source.file)!;
-  const i = file.rows.findIndex(row => row[source.side] === source.line);
-  return { file: file.id, start: i, end: i, side: source.side };
-}
 
 function Links({
   report,
@@ -37,14 +32,13 @@ function Links({
   return (
     <div class="source-links">
       {[...points, ...(assertions ?? [])].map((point, i) => {
-        const file = report.files.find(f => f.id === point.file)!;
-        const range = selection(report, point);
+        const { file, range } = anchor(report, point);
         const name = 'name' in point ? String(point.name) : undefined;
         return (
           <button key={i} onClick={() => jump({ file: point.file, range })} title={file.rows[range.start].text}>
             {name ? <FlaskConical /> : <FileCode2 />}
             <span>
-              {name ?? file.path} · {point.side === 'old' ? 'old ' : ''}L{point.line}
+              {name ?? file.path} · {lineLabel(point.side, point.line)}
             </span>
             <ArrowUpRight />
           </button>
@@ -132,7 +126,7 @@ export function Behavior({
           <p>
             <strong>Missing test</strong> {missingTest}
           </p>
-          <TestRequest item={scenario} range={selection(report, scenario)} request={request} />
+          <TestRequest item={scenario} range={anchor(report, scenario).range} request={request} />
         </div>
       )}
       {session && (
@@ -245,7 +239,7 @@ export function LastPass({
           </div>
           <p>{note.reason}</p>
           <small>
-            Previous location · {note.path} · {note.side} L{note.line}
+            Previous location · {note.path} · {lineLabel(note.side, note.line)}
           </small>
           <Links {...{ report, jump }} points={note.evidence} />
         </div>

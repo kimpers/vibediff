@@ -4,7 +4,7 @@
   border: 1px solid var(--stroke); border-radius: var(--radius-local); margin-top: 18px;
   overflow: hidden; background: var(--panel); font-size: 12px; text-align: left; isolation: isolate;
 }
-#vibediff[data-theme=dark] .diff, #vibediff .mode-files .diff {
+#vibediff[data-theme=dark] .diff {
   --add-bg: #142f2a; --del-bg: #392129; --pick: #203f6c; --add-gutter: #184036; --del-gutter: #492631;
   --keyword: #ce9cf8; --literal: #a9dcbe; --fn: #90c5f9; --ident: #ffca84; --code: #dce5f4;
 }
@@ -63,9 +63,6 @@
 #vibediff .recipient { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 3px 0; font-size: 12px }
 #vibediff .recipient strong { color: var(--ink) }
 #vibediff .origin-label { font-size: 11px; color: var(--brand); background: var(--tint); padding: 2px 6px; border-radius: 4px }
-#vibediff .thread-context { padding: 8px 14px; font-size: 12px; color: var(--quiet) }
-#vibediff .thread-context summary { cursor: pointer; font-weight: 550; color: var(--brand) }
-#vibediff .thread-context p { margin: 5px 0 0 }
 #vibediff .composer textarea, #vibediff .manual-copy { resize: vertical; width: 100%; border-radius: 6px; padding: 9px 11px; background: var(--soft); margin: 6px 0 9px; border: 1px solid var(--stroke); display: block; font-size: 13px; color: var(--ink) }
 #vibediff .compose-actions { justify-content: flex-end }
 #vibediff .compose-actions > span { color: var(--quiet); font-size: 11px; margin-right: auto }

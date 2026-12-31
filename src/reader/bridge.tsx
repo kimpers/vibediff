@@ -7,7 +7,7 @@ export type Bridge = {
   volatile?: boolean;
   comment: (q: Question) => Promise<Exchange>;
   batch: (review: Batch) => Promise<Exchange[]>;
-  save: (p: Progress) => Promise<void>;
+  save: (progress: Progress, previous: Progress) => Promise<{ progress?: Progress } | void>;
   state: () => Promise<State>;
   expand?: () => Promise<void>;
   open: (url: string) => void | Promise<void>;

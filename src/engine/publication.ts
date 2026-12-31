@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { patchImpact } from './impact.ts';
-import type { ReviewSession, Report, State, ReaderData, Exchange } from './session.ts';
+import type { ReviewSession, Report, State, ReaderData, Exchange, Progress } from './session.ts';
 
 function page(report?: Report, embedded = false) {
   // A portable Story contains no session key, origin, conversation or network
@@ -20,17 +20,30 @@ function page(report?: Report, embedded = false) {
     .replace('<!--LAYOUT-->', embedded ? 'embedded' : 'standalone');
 }
 
+// Readers in other processes must see a complete file. Linking instead of
+// renaming reserves a message or lock only if nobody else claimed it first.
+export function writeAtomic(path: string, contents: string, exclusive = false) {
+  const tmp = path + '.' + randomBytes(16).toString('hex');
+  writeFileSync(tmp, contents, { mode: 0o600, flag: 'wx' });
+  try {
+    if (exclusive) linkSync(tmp, path);
+    else renameSync(tmp, path);
+    return true;
+  } catch (error) {
+    if (exclusive && (error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
 export function publish(session: ReviewSession, report: Report, output?: string, embedded = false) {
   const path = output ? resolve(output) : join(session.directory, embedded ? 'embedded.html' : 'index.html');
   const html = page(report, embedded);
   if (output) {
     // In particular, never replace source code by accident with --out.
     writeFileSync(path, html, { mode: 0o600, flag: 'wx' });
-  } else {
-    const tmp = path + '.' + randomBytes(8).toString('hex');
-    writeFileSync(tmp, html, { mode: 0o600, flag: 'wx' });
-    renameSync(tmp, path);
-  }
+  } else writeAtomic(path, html);
   return path;
 }
 
@@ -52,7 +65,7 @@ export type Reader = {
   state(): State | Promise<State>;
   comment(input: unknown, signal?: AbortSignal): Exchange | Promise<Exchange>;
   batch(input: unknown, signal?: AbortSignal): Exchange[] | Promise<Exchange[]>;
-  saveProgress(input: unknown): void | Promise<void>;
+  saveProgress(input: unknown, previous?: unknown): Promise<Progress | undefined>;
 };
 export async function serve(session: Reader, port = 0) {
   await session.data(); // Verify this is a finished review before binding a socket.
@@ -75,7 +88,7 @@ export async function serve(session: Reader, port = 0) {
     const port = req.socket.localPort;
     if ((host !== '127.0.0.1:' + port && host !== 'localhost:' + port) || !req.url?.startsWith(root))
       return json({ error: 'Not found.' }, 404);
-    const route = req.url.slice(root.length);
+    const route = req.url.slice(root.length).split('?', 1)[0];
     try {
       if (req.method === 'GET') {
         if (route === '') {
@@ -92,8 +105,9 @@ export async function serve(session: Reader, port = 0) {
         if (route === 'comment') return json(await session.comment(await body(req), closing.signal));
         if (route === 'batch') return json(await session.batch(await body(req), closing.signal));
         if (route === 'progress') {
-          await session.saveProgress(await body(req));
-          return json({ saved: true });
+          const { previous, ...value } = await body(req);
+          const progress = await session.saveProgress(value, previous);
+          return json({ saved: true, progress });
         }
       }
       json({ error: 'Not found.' }, 404);

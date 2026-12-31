@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { formatRow } from '../selection.ts';
 import { testPath, type TestCase } from './inventory.ts';
 import type { PatchFile, Snapshot } from './snapshot.ts';
 
@@ -77,7 +78,7 @@ export const reviewSchema = z.strictObject({
   trace: z.array(edge),
 });
 export type Review = z.infer<typeof reviewSchema>;
-export type Observation = { before: string; after: string; at: number; runner: string };
+type Observation = { before: string; after: string; at: number; runner: string };
 
 function defaultKind(file: PatchFile): Review['changes'][number]['kind'] {
   if (testPath(file.path) && file.tests.length) return 'Tests';
@@ -106,13 +107,7 @@ export function reviewRequest(snapshot: Snapshot) {
     status: f.status,
     mode: f.mode,
     binary: f.binary,
-    patch: f.rows
-      .map(
-        r =>
-          (r.hunk ? r.hunk + '\n' : '') +
-          [r.old ?? '', r.new ?? '', !r.old ? '+' : !r.new ? '-' : ' ', r.text].join('\t')
-      )
-      .join('\n'),
+    patch: f.rows.map(r => (r.hunk ? r.hunk + '\n' : '') + formatRow(r)).join('\n'),
   }));
   return [
     'Create a VibeDiff Story for a human reviewing agent-written code. Return only JSON matching the supplied schema.',
@@ -123,7 +118,7 @@ export function reviewRequest(snapshot: Snapshot) {
     'For each prior finding in since.findings, return one followUps entry with its number, status, reason and visible evidence. Only use Addressed with concrete evidence that the cause changed. Disappearing from a patch alone means Needs verification. Use [] on a first pass.',
     'Classify files with findings about behavior as Critical. If one file includes multiple decisions, distinguish them in the explanation and describe related tests separately.',
     'Critical includes behavior hidden in wiring and mixed-purpose files. Give a specific rationale, a credible alternative and its trade-off. For Glue and Test utility, give one short motivated summary. Use empty strings for inapplicable rationale and tradeoff.',
-    'For every listed test preserve file, side, exact name and declaration line. Describe what it asserts and why it matters. Include removed tests. Add missed literal test declarations only if the name is present at the given line.',
+    'For every listed test preserve file, side, exact name and declaration line. Describe what it asserts and why it matters. Include removed tests. You can describe additional literal test declarations at their source lines, but only indexed tests can support assertion links.',
     'For each Critical file with code, give a concrete scenario at its decision line. Prefer boundary inputs that distinguish the two versions. Predict observable before and after outputs for the same input. Specify any missing test including the expected result, or use an empty string.',
     'Assess each supplied goal exactly once as Requested, copying it verbatim. Never invent a request. Separately identify Assumption (a choice made without user direction) and Unexpected (changes outside the agreed scope). Explain each assessment. Cite implementation lines in evidence. Use Missing or Unclear when you cannot substantiate a goal.',
     'For both scenarios and intent, link relevant assertions using the exact indexed test name, file, side and a visible line inside that test. Use [] when no assertion is visible. Distinguish partial coverage from an assertion of this exact case.',
@@ -222,13 +217,11 @@ export function validateReview(s: Snapshot, input: unknown) {
     if (index < 0) throw new Error('Evidence outside the diff at ' + point.file + ' L' + point.line);
     return index;
   };
-  const byTestFile = new Map<string, TestCase[]>();
   for (const item of [...review.scenarios, ...review.intent]) {
     for (const assertion of item.assertions) {
       const index = checkLine(assertion);
-      const tests = byTestFile.get(assertion.file) ?? testsFor(file(assertion.file), review);
-      byTestFile.set(assertion.file, tests);
-      const known = tests.some(
+      // Additional reviewer-supplied names have no independently indexed body.
+      const known = file(assertion.file).tests.some(
         t =>
           t.name === assertion.name &&
           t.side === assertion.side &&

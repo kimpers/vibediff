@@ -2,8 +2,14 @@ import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
-import { z } from 'zod';
-import { ReviewSession, batchSchema, progressSchema, questionSchema } from './session.ts';
+import {
+  ReviewSession,
+  batchSchema,
+  progressSchema,
+  questionSchema,
+  reviewId,
+  type Progress,
+} from './session.ts';
 
 // This server has no free-form shell, recipient or filesystem tools. The agent
 // opens a finished session. The rest of the API belongs only to the Story app.
@@ -11,7 +17,7 @@ export async function startApp(version: string) {
   const server = new McpServer({ name: 'vibediff', version });
   const closing = new AbortController();
   const resourceUri = 'ui://vibediff/story.html';
-  const input = { session: z.string().regex(/^[0-9a-f]{32}$/) };
+  const input = { session: reviewId };
   const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
   const write = { readOnlyHint: false, destructiveHint: false, idempotentHint: true };
   const app = { ui: { visibility: ['app'] } };
@@ -86,7 +92,7 @@ export async function startApp(version: string) {
       _meta: app,
       annotations: { ...write, openWorldHint: true },
     },
-    ({ session, comment }) => result(new ReviewSession(session).comment(comment, closing.signal))
+    async ({ session, comment }) => result(await new ReviewSession(session).comment(comment, closing.signal))
   );
   server.registerTool(
     'vibediff_batch',
@@ -102,14 +108,12 @@ export async function startApp(version: string) {
     'vibediff_save',
     {
       title: 'Save review progress locally',
-      inputSchema: { ...input, progress: progressSchema },
+      inputSchema: { ...input, progress: progressSchema, previous: progressSchema.optional() },
       _meta: app,
       annotations: { ...write, openWorldHint: false },
     },
-    ({ session, progress }) => {
-      new ReviewSession(session).saveProgress(progress);
-      return result({ saved: true });
-    }
+    async ({ session, progress, previous }) =>
+      result({ saved: true, progress: await new ReviewSession(session).saveProgress(progress, previous) })
   );
   const stop = () => {
     if (closing.signal.aborted) return;
@@ -126,6 +130,7 @@ export async function startApp(version: string) {
 // For a browser on a different computer, speak the same review operations
 // through SSH stdio. The remote command is fixed and contains no review data.
 export async function overSsh(host: string, session: string, version: string) {
+  reviewId.parse(session);
   if (!/^(?:[a-zA-Z0-9_][\w.-]*@)?[a-zA-Z0-9_][\w.-]*$/.test(host)) {
     throw new Error('Provide an SSH config alias or user@host. Configure ports and identity in SSH config.');
   }
@@ -187,9 +192,8 @@ export async function overSsh(host: string, session: string, version: string) {
     comment: comment => call('vibediff_comment', { comment }),
     batch: async batch =>
       (await call<{ messages: import('./session.ts').Exchange[] }>('vibediff_batch', { batch })).messages,
-    saveProgress: async progress => {
-      await call('vibediff_save', { progress });
-    },
+    saveProgress: async (progress, previous) =>
+      (await call<{ progress?: Progress }>('vibediff_save', { progress, previous })).progress,
   };
   return {
     reader,

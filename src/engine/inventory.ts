@@ -73,7 +73,7 @@ export function inventory(path: string, rows: PatchRow[], sources: { old?: strin
   });
   for (const side of ['new', 'old'] as const) {
     const other = side === 'new' ? 'old' : 'new';
-    const full = sources[side]?.split('\n');
+    const full = sources[side]?.split(/\r?\n/);
     const visible = new Map<number, number>();
     const lines: Map<number, string> = new Map();
     if (full) full.forEach((text, i) => lines.set(i + 1, text));

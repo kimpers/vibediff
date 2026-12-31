@@ -9,24 +9,47 @@ function open(url: string) {
 // Only an exported page owns its own storage. An embedded preview may have
 // an opaque origin. Keep that usable and tell the reviewer notes are volatile.
 function portable(report: Report) {
-  const key = 'vibediff:story:' + report.id;
+  const key = 'vibediff:story:' + (report.noteKey ?? report.id);
   let state: State = { progress: { viewed: [], flagged: [], resolved: [] }, messages: [] };
   let volatile = false;
   try {
     const saved = localStorage.getItem(key);
-    if (saved) state = JSON.parse(saved);
+    if (saved) {
+      const restored: State = JSON.parse(saved);
+      const { viewed, flagged, resolved } = restored.progress;
+      const files = new Map(report.files.map(file => [file.id, file.rows]));
+      if (
+        ![viewed, flagged, resolved, restored.messages].every(Array.isArray) ||
+        ![...viewed, ...flagged].every(id => files.has(id)) ||
+        !restored.messages.every(({ range, question, root }) => {
+          const rows = files.get(range.file);
+          return (
+            typeof question === 'string' && typeof root === 'string' && rows?.[range.start] && rows[range.end]
+          );
+        })
+      )
+        throw new Error('Invalid stored review notes.');
+      state = restored;
+    }
     localStorage.setItem(key, JSON.stringify(state));
   } catch {
     volatile = true;
   }
   function update(next: State) {
-    if (!volatile) localStorage.setItem(key, JSON.stringify(next));
     state = next;
+    if (volatile) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      volatile = true;
+    }
   }
   const bridge: Bridge = {
     open,
     mode: 'file',
-    volatile,
+    get volatile() {
+      return volatile;
+    },
     state: async () => state,
     save: async progress => update({ ...state, progress }),
     batch: async batch => {
@@ -68,7 +91,7 @@ async function browser() {
     state: () => call('state'),
     comment: q => call('comment', q),
     batch: batch => call('batch', batch),
-    save: p => call('progress', p),
+    save: (progress, previous) => call('progress', { ...progress, previous }),
   });
 }
 

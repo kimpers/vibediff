@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit",
-    "test": "npm run check && npm run build && node --test sample/head/test/thumbnails.test.ts tests/*.test.mjs && playwright test",
+    "test": "npm run check && npm run build && node --test tests/*.test.mjs && playwright test",
     "prepack": "npm run build",
     "example": "npm run build && node scripts/example.mjs",
     "package": "npm run build && npm pack --ignore-scripts --pack-destination dist",

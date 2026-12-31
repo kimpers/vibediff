@@ -61,8 +61,10 @@ test('capture follows Git staging, preserves names and modes, and never stages u
   await assert.rejects(capture({ cwd, head: 'HEAD', untracked: true }), /--base/);
 });
 
-test('test names are original declarations even when edits touch only a distant assertion', async t => {
+test('a body-only edit finds its original test across CRLF lines and spaces in the path', async t => {
   const { cwd, git, write } = checkout(t);
+  mkdirSync(join(cwd, 'my a'));
+  const path = 'my a/widget.rs';
   const body = n =>
     [
       '#[tokio::test]',
@@ -71,15 +73,17 @@ test('test names are original declarations even when edits touch only a distant 
       '    assert_eq!(items.len(), ' + n + ');',
       '}',
       '',
-    ].join('\n');
-  write('widget.rs', body(2));
+    ].join('\r\n');
+  write(path, body(2));
   write('tests/list.py', 'def test_empty_list():\n    assert render([]) == []\n');
   git('add', '.');
   git('commit', '-qm', 'test: seed');
-  write('widget.rs', body(19));
+  write(path, body(19));
   unlinkSync(join(cwd, 'tests/list.py'));
   const view = await capture({ cwd });
-  const rust = view.files.find(f => f.path === 'widget.rs');
+  const rust = view.files.find(f => f.path === path);
+  assert.ok(rust, view.files.map(f => f.path).join(', '));
+  assert.equal(rust.previous, undefined);
   assert.ok(!rust.rows.some(r => r.text.includes('it_renders_all_items')));
   assert.equal(rust.tests[0].name, 'it_renders_all_items');
   assert.equal(rust.tests[0].declaration, 2);
@@ -110,17 +114,12 @@ test('a connected pass keeps its original Git base across commits and scopes edi
   assert.equal(staged.files, 1);
   const other = checkout(t);
   assert.throws(() => h.run('prepare', '--since', first.session, '--repo', other.cwd), /same checkout/);
-  const { url, close } = await h.serve(first.session);
+  const { json, close } = await h.serve(first.session);
   t.after(close);
-  const res = await fetch(url + 'batch', {
-    method: 'POST',
-    headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      id: '1'.repeat(32),
-      comments: [{ kind: 'Request change', range: { file: 'f1', start: 1, end: 1 }, question: 'Use size 3' }],
-    }),
+  await json('batch', {
+    id: '1'.repeat(32),
+    comments: [{ kind: 'Request change', range: { file: 'f1', start: 1, end: 1 }, question: 'Use size 3' }],
   });
-  assert.equal(res.status, 200);
   await t.waitFor(() => assert.ok(h.events().some(e => e.args[1] === 'send')), { timeout: 5000 });
   const input = h.events().find(e => e.args[1] === 'send').input;
   const target = JSON.parse(input.split('\n\n').at(-1));
@@ -183,13 +182,28 @@ test('raw patches preserve distinct hunk coordinates and reject truncated input'
   await assert.rejects(capture({ cwd, patch: 'input.diff' }), /line count/);
 });
 
-test('piped Git patches retain paths when diff.mnemonicPrefix is enabled', async () => {
+test('piped Git patches retain paths with mnemonic prefixes and metadata-only changes', async t => {
   const s = await capture({ cwd: process.cwd(), patch: 'sample/paging.diff' });
   assert.deepEqual(
     s.files.map(f => f.path),
     ['src/gallery.ts', 'src/page.ts', 'test/fixture.ts', 'test/gallery.test.ts']
   );
   assert.ok(!s.files.some(f => f.previous));
+
+  const { cwd, write } = checkout(t);
+  write(
+    'metadata.diff',
+    'diff --git c/my a/photo.png i/my a/photo.png\n' +
+      'Binary files c/my a/photo.png and i/my a/photo.png differ\n' +
+      'diff --git a/tool kit/run a/tool kit/run\nold mode 100644\nnew mode 100755\n'
+  );
+  const { files } = await capture({ cwd, patch: 'metadata.diff' });
+  assert.deepEqual(
+    files.map(f => f.path),
+    ['my a/photo.png', 'a/tool kit/run']
+  );
+  assert.ok(files[0].binary);
+  assert.equal(files[1].mode, '100644 → 100755');
 });
 
 test('patch input distinguishes valid replacement glyphs from undecodable source bytes', async t => {
@@ -199,6 +213,13 @@ test('patch input distinguishes valid replacement glyphs from undecodable source
   assert.equal((await capture({ cwd, patch: 'input.diff' })).files[0].rows.at(-1).text, '�');
   write('input.diff', Buffer.concat([Buffer.from(header), Buffer.from([255, 10])]));
   await assert.rejects(capture({ cwd, patch: 'input.diff' }), /UTF-8/);
+  for (const [line, error] of [
+    ['diff --cc sample.ts', /Resolve merge conflicts/],
+    ['GIT binary patch', /without --binary/],
+  ]) {
+    write('input.diff', line + '\n');
+    await assert.rejects(capture({ cwd, patch: 'input.diff' }), error);
+  }
 });
 
 test('test inventory keeps multiline titles, named Node functions and duplicate suite cases distinct', async t => {

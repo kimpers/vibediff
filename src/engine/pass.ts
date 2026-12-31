@@ -1,5 +1,5 @@
 import { diffArrays } from 'diff';
-import { label, quote, type Range } from '../selection.ts';
+import { label, pending, quote, type Range } from '../selection.ts';
 import type { Exchange, ReaderData } from './session.ts';
 import type { Review } from './review.ts';
 import type { PatchFile, PatchRow, Snapshot } from './snapshot.ts';
@@ -167,8 +167,8 @@ export function compare(previous: ReaderData, next: Snapshot) {
     const original = thread[0].range;
     const before = old.files.find(f => f.id === original.file)!;
     const after = mapped.get(original.file);
-    const pending = thread.some(m => !m.answer && !m.error && !m.local);
-    const range = after && !pending && relocate(before, after, original, unchanged.has(original.file));
+    const range =
+      after && !thread.some(pending) && relocate(before, after, original, unchanged.has(original.file));
     if (range) messages.push(...thread.map(m => ({ ...m, range })));
     else
       detached.push({

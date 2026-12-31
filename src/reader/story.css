@@ -19,9 +19,7 @@
 #vibediff .notice, #vibediff .capture-warning { font-size: 12px; color: var(--warn); padding: 6px 18px; background: var(--caution); display: flex; align-items: center; gap: 8px }
 #vibediff .notice .icon-btn { margin-left:auto }
 #vibediff .capture-warning { margin-top: 12px; border-radius: 6px; padding: 9px 12px }
-#vibediff .product .mermaid-view { background: white; padding: 16px 10px; max-height: 475px; overflow: auto }
 #vibediff .mermaid-view img { display: block; margin: auto; max-width: max(100%, 460px); height: auto }
-#vibediff .product .diagram-caption { flex-wrap: wrap; justify-content: center; gap: 0 4px; padding: 5px 8px; border-top: 1px solid var(--hair) }
 #vibediff .diagram-caption .plain-btn { font: 500 11.5px var(--mono); color: var(--brand); white-space: normal }
 #vibediff .diagram-caption .plain-btn svg { width: 13px; height: 13px }
 #vibediff .product .lead, #vibediff .product .explanation p { white-space: pre-line }

@@ -66,17 +66,31 @@ function checkSize(bytes: number) {
   if (bytes > maxBytes)
     throw new Error('Patch exceeds 10 MiB. Narrow the comparison with a path or smaller commit range.');
 }
+function patchPaths({ oldFileName: from, newFileName: to }: StructuredPatch, header?: string) {
+  let prefixed;
+  if (!header) {
+    prefixed = (from === '/dev/null' || from?.startsWith('a/')) && (to === '/dev/null' || to?.startsWith('b/'));
+  } else if (!from || !to || from === '/dev/null' || to === '/dev/null') {
+    // Adds, deletes and metadata-only changes repeat one path. Match the
+    // whole name so a space followed by "a/" inside it cannot split it.
+    const pair = header.match(/^diff --git "?([abciwo12])\/(.+) "?([abciwo12])\/\2$/);
+    const name = pair && pair[1] !== pair[3] ? pair[2] : undefined;
+    prefixed = !!name;
+    if (!from && !to) {
+      // No ---/+++ lines. jsdiff only decodes standard or quoted Git headers.
+      const path = name ?? header.match(/^diff --git (.+) \1$/)?.[1];
+      return { old: path, next: path };
+    }
+  } else {
+    const prefix = /^[abciwo12]\//;
+    prefixed = prefix.test(from) && prefix.test(to) && from[0] !== to[0];
+  }
+  const strip = (path?: string) => (prefixed && path && path !== '/dev/null' ? path.slice(2) : path);
+  return { old: strip(from), next: strip(to) };
+}
+
 function patchFile(patch: StructuredPatch, i: number, header?: string): PatchFile {
-  // A piped Git diff can use mnemonic prefixes (commit/index/worktree)
-  // instead of a/ and b/. Never strip a real matching directory on both sides.
-  const pair = header?.match(/^diff --git "?([abciwo12])\/.* "?([abciwo12])\//);
-  const prefixed = header
-    ? pair && pair[1] !== pair[2]
-    : (patch.oldFileName === '/dev/null' || patch.oldFileName?.startsWith('a/')) &&
-      (patch.newFileName === '/dev/null' || patch.newFileName?.startsWith('b/'));
-  const removePrefix = (path?: string) => (prefixed && path && path !== '/dev/null' ? path.slice(2) : path);
-  const old = removePrefix(patch.oldFileName);
-  const next = removePrefix(patch.newFileName);
+  const { old, next } = patchPaths(patch, header);
   const path = next === '/dev/null' || patch.isDelete ? old : next;
   if (!path || path === '/dev/null') throw new Error('Missing file path in patch ' + (i + 1));
   const rows: PatchRow[] = [];

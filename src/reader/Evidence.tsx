@@ -13,6 +13,7 @@ import {
   Workflow,
 } from 'lucide-preact';
 import type { Draft, Report } from '../engine/session';
+import { lineLabel } from '../selection';
 import type { Target } from './Discussions';
 
 type Find = Report['findings'][number];
@@ -35,7 +36,6 @@ export function CopyText({ text, what }: { text: string; what: string }) {
       set('copied');
     } catch {
       set('manual');
-      area.current?.select();
     }
   }
   return (
@@ -163,7 +163,7 @@ export function TestNames({
               <code>{t.name}</code>
               {t.motivation && <span>{t.motivation}</span>}
               <small>
-                {t.status} · {t.side === 'old' ? 'old ' : ''}L{t.declaration}
+                {t.status} · {lineLabel(t.side, t.declaration)}
                 {file.rows[t.start][t.side] !== t.declaration ? ' · Go to changed lines' : ''}{' '}
                 <ArrowUpRight size={12} />
               </small>
@@ -279,6 +279,12 @@ export function TestRequest({
   );
 }
 
+export function anchor(report: Report, point: Pick<Find, 'file' | 'line' | 'side'>) {
+  const file = report.files.find(f => f.id === point.file)!;
+  const row = file.rows.findIndex(r => r[point.side] === point.line);
+  return { file, range: { file: file.id, start: row, end: row, side: point.side } };
+}
+
 export function Finding({
   report,
   note,
@@ -292,10 +298,8 @@ export function Finding({
   connected: boolean;
   request: (draft: Draft) => void;
 }) {
-  const file = report.files.find(f => f.id === note.file)!;
-  const row = file.rows.findIndex(r => r[note.side] === note.line);
-  const range = { file: note.file, start: row, end: row, side: note.side };
-  const at = note.side === 'new' ? 'L' + note.line : 'old L' + note.line;
+  const { file, range } = anchor(report, note);
+  const at = lineLabel(note.side, note.line);
   return (
     <div class="risk-detail">
       <div class="eyebrow warning">
@@ -308,7 +312,7 @@ export function Finding({
         <span>
           {file.path} · {at} <ArrowUpRight size={14} />
         </span>
-        <code>{file.rows[row].text}</code>
+        <code>{file.rows[range.start].text}</code>
       </button>
       {note.missingTest && (
         <>

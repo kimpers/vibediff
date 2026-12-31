@@ -1,8 +1,13 @@
-<img src="assets/icon.svg" width="44" height="44" alt="">
+# <img src="assets/icon.svg" width="32" height="32" alt=""> VibeDiff
 
-# VibeDiff
+Turn a local diff or GitHub pull request into an interactive code review. **Story** opens inline in T3 Code, explains what changed and shows which tests cover it. Select lines to ask a question in the thread that launched the review.
 
-Review agent-written changes as an interactive Story inside **T3 Code**. The thread that launched the review already knows why the work was done. Select a line or a range and ask that thread a question without losing your place in the diff.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/story-t3-dark.png">
+  <img src="assets/story-t3.png" alt="VibeDiff inline in T3 Code. The same four-item example returns next 4 instead of null. The review links the missing full-page test to the highlighted comparison on line 6.">
+</picture>
+
+**The missed case is a full last page.** With four items and a page size of two, the new `>=` check returns `next: 4` instead of `null`. A client following that cursor makes an extra request. All three tests miss it. [Run this example locally](#try-the-example).
 
 ## Setup
 
@@ -12,80 +17,62 @@ Paste this into a T3 thread in each environment where you run agents.
 Install the latest VibeDiff release for all my T3 projects using https://github.com/kimpers/vibediff#setup
 ```
 
-**For the T3 agent** — Run the installer below on the harness, then run `"$HOME/.local/bin/vibediff" doctor --json`. Follow **Setup and updates** in the installed `~/.agents/skills/vibediff/SKILL.md` to register the environment-wide MCP server and verify it. Leave existing reviews alone.
+**For the T3 agent**, run the installer below on the harness, then `"$HOME/.local/bin/vibediff" doctor --json`. Follow [Setup and updates](skills/vibediff/SKILL.md#setup-and-updates) in the installed `~/.agents/skills/vibediff/SKILL.md` to register and verify the environment-wide MCP server.
 
-**For a terminal** — On macOS or Linux with Node.js 22.18+, curl and tar, run the same installer.
+**From a terminal** on macOS or Linux with Node.js 22.18+, curl and tar, run the same installer.
 
 ```sh
 curl -fsSL https://github.com/kimpers/vibediff/releases/latest/download/install.mjs | node
 ```
 
-The [installer](scripts/install-local.mjs) checks the package against GitHub’s SHA-256 digest, tests the CLI and installs it at `~/.local/bin/vibediff` alongside the [agent skill](skills/vibediff/SKILL.md). Include `~/.local/bin` in PATH. No clone, npm install or GitHub login is needed for setup. To enable inline reviews after a terminal install, send `$vibediff setup` in T3.
+The [installer](scripts/install-local.mjs) verifies the release and installs the CLI and skill. Put `~/.local/bin` on your `PATH`. To enable inline reviews after a terminal install, send `$vibediff setup` in T3. Local reviews use Git. PRs require an authenticated `gh` CLI.
 
-**Update** with `$vibediff update` in T3 or `vibediff update` in a terminal. For versions before 0.3, repeat setup once. Use `vibediff update --check` to check for a release and `vibediff doctor` to check the local installation. Updates leave saved Stories and discussions in place.
-
-Reviews use Git for local comparisons, an authenticated GitHub CLI for PRs and the T3 CLI for connected comments. A separate model account is optional.
+Update with `$vibediff update` in T3 or `vibediff update` in a terminal. For versions before 0.3, repeat setup once. Saved reviews stay in place.
 
 ## Start in T3
 
-Send one of these requests in the conversation where you want questions to land.
+Ask in the conversation that should receive your comments.
 
 ```text
 $vibediff review my local changes
-$vibediff review the staged diff
 $vibediff review https://github.com/Ataraxy-Labs/sem/pull/542
 $vibediff compare this branch with origin/main
 $vibediff review changes since the last Story
-$vibediff open this Story in the T3 browser
 ```
 
-The active agent captures a snapshot, writes a structured review and opens the native Story. You can explicitly choose another model or an existing T3 thread to generate the explanation. **Send to T3** always targets the original conversation. Nothing is posted to GitHub.
+- **Start with the risk.** Critical diffs open beside the rationale, alternatives and trade-offs. Expand wiring and test helpers when you need the details.
+- **Check the evidence.** Compare predictions with [recorded runs](docs/usage.md#verify-a-behavior-change), explore callers or press `/` to find a test by its exact name, such as `it_renders_all_items`.
+- **Ask on the diff.** Drag over line numbers or Shift-click a range. Send a question or [group comments into one turn](docs/usage.md#submit-a-review-in-one-turn). Replies appear inline. Comments go to the invoking thread, even if a different reviewer wrote the Story. Nothing posts to GitHub.
 
-**One-click comments** — The inline card is the default. [T3 confirms each write from a card](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/html-renders.md#mcp-apps). For a longer discussion, ask for the **T3 browser** when starting a review or copy the request under **Source & connection** into the same thread. The browser pane opens the same Story. Send and Reply go straight to the invoking thread without a second prompt.
+T3 asks for confirmation on inline writes. For one-click comments, ask `$vibediff open this Story in the T3 browser`. **Save progress** before switching. Both views work with [remote harnesses over SSH](docs/usage.md#ssh-and-remote-t3-environments).
 
-- Read the behavior change and inspect any missing test from the overview. Follow a finding to the exact old or new line.
-- Expand **Intent vs. implementation** to compare agreed requirements, assumptions and unexpected scope with the implementation and its assertions.
-- Check **Before** and **After** for the same input. Predictions stay separate from [recorded runs](docs/usage.md#verify-a-behavior-change). **Write regression test** prepares an editable request, ready for review.
-- Use [**Explore callers**](docs/usage.md#check-intent-and-evidence) beside a changed function to see the surrounding source, likely callers, related types and dependent tests. These are name-based candidates.
-- Review critical decisions with their diffs open, including the motivation, alternative and trade-off. Expand glue and test helpers as needed.
-- Press **/** to search by exact test name, file or behavior. Names like `it_renders_all_items` are visible and copyable while the diff is folded. Follow them to the changed lines.
-- Drag over line numbers or Shift-click for a range. Ask a question, follow up inline, then resolve the discussion. **Notes** collects conversations and flagged files.
-- Choose **Add to review** across files, then **Review drafts**. One submission sends all comments to the invoking thread in a single turn. Questions and suggestions ask for discussion. **Request change** and **Write test** explicitly request local edits.
-- After a fix, ask for another pass. VibeDiff highlights new lines, keeps unchanged files reviewed and shows what happened to earlier findings. Unmatched discussions stay in **Notes**.
-- Use **Save progress** in the inline card to persist reviewed files, flags and resolutions before switching views. The browser saves these automatically. Press **?** for shortcuts.
+## Other harnesses
 
-## Remote reviews
+Outside T3, the agent in your current conversation writes the review and returns a standalone HTML file. Open it in your browser to explore diffs, search tests and save notes. Copy questions back into the conversation for a reply. Automatic replies require a connected T3 review.
 
-Run the skill and MCP server on the **harness**. The T3 client on your computer renders the Story and passes actions back through the same environment. No shared filesystem or forwarded HTTP port is needed. For a separate browser, install the CLI on both machines and run the following on your computer with your SSH alias and review session.
+After [terminal setup](#setup), start a new session in your repository.
+
+| Harness | Skill setup | Ask the agent |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/skills) | Link the skill once with the commands below | `/vibediff review my staged changes as local HTML` |
+| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) | Reads `~/.agents/skills` | `/skill:vibediff review my staged changes as local HTML` |
+| [Codex CLI](https://developers.openai.com/codex/skills/) | Reads `~/.agents/skills` | `$vibediff review my staged changes as local HTML` |
+
+For Claude Code, link the installed skill so updates carry through.
 
 ```sh
-vibediff serve SESSION --ssh my-harness --open
+mkdir -p "$HOME/.claude/skills"
+ln -s "$HOME/.agents/skills/vibediff" "$HOME/.claude/skills/"
 ```
 
-See [the guide](docs/usage.md) for distribution, connection details and recovery.
+Any agent with shell and file access can use [the same two commands](docs/usage.md#use-another-agent). From a terminal, `vibediff --open` gives you the diff and test inventory without a model. To generate an explanation with Codex CLI, use `vibediff review --model MODEL --open`.
 
-## Terminal and offline use
+## Try the example
 
-```sh
-vibediff --open
-vibediff --callers --open
-vibediff --staged --out staged.html
-git diff origin/main...HEAD | vibediff --patch - --open
-vibediff --pr owner/repo#42 --model MODEL --open
-vibediff prepare --callers --goal 'Keep existing response fields' --json
-vibediff prepare --since SESSION --json
-```
-
-Without a reviewer, the CLI builds a source inventory with local notes. A model-generated explanation requires an explicit reviewer or the active agent through the skill. Portable HTML includes the source diff. It excludes the live connection and private conversations. Treat the file as sensitive source material.
-
-## Try a small review
-
-From a source checkout, run `npm ci` and `npm run example`, then open `dist/example.html`. The example pairs [a saved review](sample/paging.review.json) with a [local probe](sample/replay-paging.mjs) of both sides of [the patch](sample/paging.diff). With four items, the final page returns offset 4 instead of null. Follow the nearby assertions to see why the three tests miss it.
+From a checkout, run `npm ci` and `npm run example`. Open `dist/example.html` and follow **A full final page** to line 6. The example uses a [saved review](sample/paging.review.json) and [runs both sides](sample/replay-paging.mjs) of the [pagination patch](sample/paging.diff) locally. It needs no model or T3 account.
 
 ## Development
 
-Run `npm ci` in a checkout, then `npm test` for TypeScript checks, builds, isolated Git, provider and SSH scenarios, and the Chromium suite. Install OpenSSH and use system Chromium or run `npx playwright install chromium`. The tests use a loopback SSH endpoint and stand-ins for GitHub, T3 and Codex. They require no personal credentials.
+After `npm ci`, install OpenSSH and Chromium (or run `npx playwright install chromium`). Run `npm test` for type checks, builds, isolated integration tests and browser tests. GitHub, T3 and Codex use local stand-ins. Run `npm run test:package` to check the installer and upgrades in temporary homes. `npm run install:local` installs your checkout.
 
-`npm run install:local` installs the current checkout’s build. `npm run test:package` builds and tests the [release files](docs/usage.md#release-a-version) in temporary homes, including CLI, skill, MCP App, checksums and upgrades.
-
-The [original five prototypes](docs/prototypes.md) remain a separate, simulated design study. See [design decisions](docs/design.md), [prior art](docs/prior-art.md) and [terminology](CONTEXT.md).
+See the [guide](docs/usage.md) for sources, reviewer options, remote access, privacy and recovery.

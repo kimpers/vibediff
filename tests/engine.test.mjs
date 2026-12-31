@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { zipSync, strToU8 } from 'fflate';
@@ -70,6 +70,16 @@ test('an assertion following changed setup belongs to its test, up to the next d
   });
   validateReview(snapshot, review);
   assertion.line = 5;
+  assert.throws(() => validateReview(snapshot, review), /does not belong to test/);
+  // Reviewers can describe a literal test missed by the index. They cannot
+  // turn arbitrary source into assertion evidence by naming it in the draft.
+  review.tests.push({ ...assertion, name: 'other', motivation: 'Another case' });
+  review.scenarios[0].assertions = [];
+  review.intent[0].assertions = [];
+  validateReview(snapshot, review);
+  const extra = { ...location, name: 'newData' };
+  review.tests.push({ ...extra, motivation: 'Supposed test' });
+  review.scenarios[0].assertions = [extra];
   assert.throws(() => validateReview(snapshot, review), /does not belong to test/);
 });
 
@@ -285,7 +295,13 @@ test('a rejected model review can be fixed and finished without another model tu
   const draft = join(h.env.XDG_STATE_HOME, 'vibediff', session, 'review.json');
   assert.equal(JSON.parse(readFileSync(draft, 'utf8')).tests.length, 2);
   copyFileSync(example, draft);
-  assert.equal(h.run('finish', session).tests, 3);
+  const finished = h.run('finish', session);
+  assert.equal(finished.tests, 3);
+  const story = join(finished.file, '..', 'story.json');
+  const published = readFileSync(story, 'utf8');
+  writeFileSync(draft, JSON.stringify({ ...JSON.parse(readFileSync(example, 'utf8')), title: 'Revised' }));
+  assert.throws(() => h.run('finish', session, '--out', finished.file), /EEXIST/);
+  assert.equal(readFileSync(story, 'utf8') === published, true, 'A failed export replaced the saved review');
   assert.equal(h.events().length, 1);
   h.behavior('auth');
   assert.throws(generate, error => {
@@ -321,34 +337,27 @@ test('stopping a listener during a turn records an interruption, without re-send
   h.behavior('in-flight');
   const first = await h.serve(session);
   const question = { id: 'e'.repeat(32), range: { file: 'f2', start: 6, end: 7 }, question: 'Which page?' };
-  const post = (url, input) =>
-    fetch(url + 'comment', {
-      method: 'POST',
-      headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    });
   try {
-    assert.equal((await post(first.url, question)).status, 200);
+    await first.json('comment', question);
     await t.waitFor(() => assert.ok(h.events().some(e => e.args[1] === 'send')), { timeout: 5000 });
   } finally {
     await first.close();
   }
   const second = await h.serve(session);
   t.after(second.close);
-  const previous = await (await post(second.url, question)).json();
+  const previous = await second.json('comment', question);
   assert.match(previous.error ?? '', /interrupted.*Check T3/i);
   assert.equal(h.events().filter(e => e.args[1] === 'send').length, 1);
   h.behavior('');
-  const reply = await post(second.url, {
+  await second.json('comment', {
     ...question,
     root: question.id,
     id: 'f'.repeat(32),
     question: 'What should I test?',
   });
-  assert.equal(reply.status, 200);
   await t.waitFor(
     async () => {
-      const state = await (await fetch(second.url + 'state')).json();
+      const state = await second.json('state');
       assert.equal(state.messages.length, 2);
       assert.ok(state.messages[1].answer);
     },
@@ -356,20 +365,43 @@ test('stopping a listener during a turn records an interruption, without re-send
   );
 });
 
+test('two listeners recover a stopped writer and reserve only one follow-up for a discussion', async t => {
+  const h = harness();
+  t.after(h.dispose);
+  const { session, file } = h.finish(true);
+  const owner = spawnSync(process.execPath, ['--version']).pid;
+  const root = 'a'.repeat(32);
+  const range = { file: 'f2', start: 6, end: 7 };
+  const entry = { id: root, root, question: 'Which page?', at: Date.now(), range };
+  writeFileSync(join(file, '..', 'messages', root + '.json'), JSON.stringify({ owner, entries: [entry] }));
+  writeFileSync(join(file, '..', 'publication.lock'), JSON.stringify({ owner }));
+  const readers = await Promise.all([h.serve(session), h.serve(session)]);
+  for (const reader of readers) t.after(reader.close);
+  assert.match((await readers[0].json('state')).messages[0].error, /interrupted/);
+  h.behavior('in-flight');
+  const attempts = await Promise.all(
+    readers.map((reader, i) =>
+      reader.request('comment', { id: String(i).repeat(32), root, range, question: 'Follow-up ' + i })
+    )
+  );
+  assert.deepEqual(attempts.map(res => res.status).sort(), [200, 400]);
+  assert.match((await attempts.find(res => res.status === 400).json()).error, /still pending/);
+  await t.waitFor(() => assert.equal(h.events().filter(e => e.args[1] === 'send').length, 1));
+  assert.equal((await readers[1].json('state')).messages.length, 2);
+});
+
 test('the loopback gateway accepts only same-origin, anchored, idempotent comments on the pinned thread', async t => {
   const h = harness();
   t.after(h.dispose);
   const { session } = h.finish(true);
-  const { url, close } = await h.serve(session);
+  const { url, close, request, json } = await h.serve(session);
   t.after(close);
   const origin = new URL(url).origin;
   const question = { id: 'a'.repeat(32), range: { file: 'f2', start: 6, end: 7 }, question: 'Why this?' };
-  const post = (q, from = origin) =>
-    fetch(url + 'comment', {
-      method: 'POST',
-      headers: { origin: from, 'content-type': 'application/json' },
-      body: JSON.stringify(q),
-    });
+  const post = (q, from = origin) => request('comment', q, { origin: from });
+  assert.equal((await request('?view=story')).status, 200);
+  assert.equal((await request('comment', question, { 'content-type': 'text/plain' })).status, 403);
+  assert.match((await json('comment', 'x'.repeat(1024 * 1024), 400)).error, /too large/);
   assert.equal((await fetch(origin + '/data')).status, 404);
   assert.equal((await post(question, 'https://example.invalid')).status, 403);
   // Both loopback hostnames work in T3, but their origins are distinct.
@@ -382,7 +414,7 @@ test('the loopback gateway accepts only same-origin, anchored, idempotent commen
     responses.map(r => r.status),
     [200, 200]
   );
-  const messages = async () => (await (await fetch(url + 'state')).json()).messages;
+  const messages = async () => (await json('state')).messages;
   await t.waitFor(
     async () => {
       assert.ok((await messages())[0].answer);
@@ -392,6 +424,14 @@ test('the loopback gateway accepts only same-origin, anchored, idempotent commen
   const turns = h.events().filter(e => e.args[1] === 'send');
   assert.equal(turns.length, 1);
   assert.equal(turns[0].args[2], 'origin');
+  assert.equal((await post(question)).status, 200);
+  for (const change of [
+    { question: 'New question' },
+    { range: { ...question.range, start: 5 } },
+    { root: 'f'.repeat(32) },
+  ])
+    assert.equal((await post({ ...question, ...change })).status, 400);
+  assert.equal(h.events().filter(e => e.args[1] === 'send').length, 1);
   h.behavior('moved');
   await post({ ...question, id: 'b'.repeat(32) });
   await t.waitFor(
@@ -432,20 +472,15 @@ test('a review reserves one turn, validates the entire batch and never guesses o
   const h = harness();
   t.after(h.dispose);
   const { session } = h.finish(true);
-  const { url, close } = await h.serve(session);
+  const { close, request, json } = await h.serve(session);
   t.after(close);
   const comments = [
     { kind: 'Question', range: { file: 'f2', start: 8, end: 9 }, question: 'What if four?' },
     { kind: 'Write test', range: { file: 'f4', start: 18, end: 18 }, question: 'Assert next is null.' },
   ];
   const batch = { id: 'd'.repeat(32), comments };
-  const post = input =>
-    fetch(url + 'batch', {
-      method: 'POST',
-      headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-  const state = async () => (await (await fetch(url + 'state')).json()).messages;
+  const post = input => request('batch', input);
+  const state = async () => (await json('state')).messages;
   assert.equal((await post({ ...batch, thread: 'another' })).status, 400);
   assert.equal(
     (
