@@ -55,6 +55,8 @@ type Props<Id extends string> = {
   attachment: (end: number) => ComponentChildren;
   composer: (range: Range<Id>, close: () => void) => ComponentChildren;
   risks?: (index: number) => { label: string; open: () => void }[] | undefined;
+  decoration?: (index: number, side?: 'old' | 'new') => ComponentChildren;
+  revised?: Set<number>;
   code?: (text: string) => ComponentChildren;
   defer?: boolean;
 };
@@ -68,6 +70,8 @@ export function Patch<Id extends string>({
   attachment,
   composer,
   risks,
+  decoration,
+  revised,
   code,
   defer,
 }: Props<Id>) {
@@ -178,6 +182,7 @@ export function Patch<Id extends string>({
       <div
         class={'line' + style + (selected ? ' selected' : '') + (findings?.length ? ' risk-line' : '')}
         data-row={index}
+        data-revised={revised?.has(index) || undefined}
         data-old={side === 'new' ? null : row.old}
         data-new={side === 'old' ? null : row.new}
         onPointerDown={e => start(e, index, side)}
@@ -222,6 +227,7 @@ export function Patch<Id extends string>({
           <b>{!row.old ? '+' : !row.new ? '−' : ' '}</b>
         </button>
         {code ? <code>{code(row.text)}</code> : <code dangerouslySetInnerHTML={{ __html: row.html || ' ' }} />}
+        {decoration?.(index, side)}
         {row.noNewline && (
           <span class="eof" title="No newline at end of file">
             ↵̸

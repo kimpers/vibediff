@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+  renameSync,
+  unlinkSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { capture } from '../src/engine/snapshot.ts';
+import { harness } from './harness.ts';
 
 function checkout(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'vd-git-'));
@@ -77,6 +87,46 @@ test('test names are original declarations even when edits touch only a distant 
   assert.equal(rust.tests[0].status, 'changed');
   const deleted = view.files.find(f => f.path.endsWith('.py')).tests[0];
   assert.deepEqual([deleted.name, deleted.status, deleted.side], ['test_empty_list', 'removed', 'old']);
+});
+
+test('a connected pass keeps its original Git base across commits and scopes edit requests to its checkout', async t => {
+  const h = harness();
+  t.after(h.dispose);
+  const { cwd, git, write } = checkout(t);
+  write('page.ts', 'export const size = 1;\n');
+  git('add', '.');
+  git('commit', '-qm', 'test: original page');
+  const base = git('rev-parse', 'HEAD');
+  write('page.ts', 'export const size = 2;\n');
+  const first = h.run('--repo', join(cwd, 'tests'), '--connect', '--no-serve');
+  git('commit', '-qam', 'test: first pass');
+  const next = h.run('prepare', '--since', first.session);
+  assert.equal(next.unchanged, 1);
+  assert.ok(!readFileSync(next.request, 'utf8').includes(cwd));
+  assert.ok(!readFileSync(first.file, 'utf8').includes(cwd));
+  write('page.ts', 'export const size = 3;\n');
+  git('add', '.');
+  const staged = h.run('prepare', '--since', first.session, '--repo', cwd, '--staged');
+  assert.equal(staged.files, 1);
+  const other = checkout(t);
+  assert.throws(() => h.run('prepare', '--since', first.session, '--repo', other.cwd), /same checkout/);
+  const { url, close } = await h.serve(first.session);
+  t.after(close);
+  const res = await fetch(url + 'batch', {
+    method: 'POST',
+    headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      id: '1'.repeat(32),
+      comments: [{ kind: 'Request change', range: { file: 'f1', start: 1, end: 1 }, question: 'Use size 3' }],
+    }),
+  });
+  assert.equal(res.status, 200);
+  await t.waitFor(() => assert.ok(h.events().some(e => e.args[1] === 'send')), { timeout: 5000 });
+  const input = h.events().find(e => e.args[1] === 'send').input;
+  const target = JSON.parse(input.split('\n\n').at(-1));
+  assert.equal(target.checkout, realpathSync(cwd));
+  assert.equal(target.head, 'Working tree');
+  assert.equal(target.base, base);
 });
 
 test('body edits stay with wrapped test declarations and subtests, excluding private helpers', async t => {
@@ -185,6 +235,125 @@ test('test inventory keeps multiline titles, named Node functions and duplicate 
       ['shows the list', 'removed'],
       ['it_renders_all_items', 'added'],
       ['it_handles_tabs', 'added'],
+    ]
+  );
+});
+
+test('caller exploration recovers an enclosing function and searches the staged tree outside the selected path', async t => {
+  const { cwd, git, write } = checkout(t);
+  git('config', 'grep.column', 'true');
+  const page = value =>
+    [
+      'export async function takePage(items: Item[]): Promise<Page> {',
+      ...Array.from({ length: 13 }, (_, i) => '  // step ' + i),
+      '  const offset = n => n + items.length;',
+      '  return { next: offset(' + value + ') };',
+      '}',
+      '',
+    ].join('\n');
+  write('page.ts', page(2));
+  write('types.ts', 'export type Page = { next: number };\n');
+  write('gallery.ts', 'const note = "private surrounding code";\nconst next = takePage(list).next;\n');
+  write('before.ts', 'const page = takePage([]);\n');
+  write('tests/app.test.ts', 'test("keeps offset", () => expect(takePage(rows).next).toBe(2));\n');
+  git('add', '.');
+  git('commit', '-qm', 'test: gallery');
+  write('page.ts', page(3));
+  git('add', 'page.ts');
+  git('mv', 'before.ts', 'renamed.ts');
+  write('gallery.ts', 'deleted caller\n');
+  const options = { cwd, callers: true, staged: true, paths: ['page.ts', 'before.ts', 'renamed.ts'] };
+  const staged = await capture(options);
+  const [fn] = staged.impact.symbols;
+  assert.equal(fn.name, 'takePage');
+  assert.equal(fn.line, 16);
+  assert.equal(fn.definition.line, 1);
+  assert.deepEqual(fn.references.map(r => [r.kind, r.path]).sort(), [
+    ['Caller', 'gallery.ts'],
+    ['Caller', 'renamed.ts'],
+    ['Test', 'tests/app.test.ts'],
+    ['Type', 'types.ts'],
+  ]);
+  assert.match(fn.references.find(r => r.path === 'gallery.ts').lines[0], /private surrounding code/);
+  const working = await capture({ ...options, staged: false });
+  assert.ok(!working.impact.symbols[0].references.some(r => r.path === 'gallery.ts'));
+});
+
+test('a large module leaves room to explore public functions in later files', async t => {
+  const { cwd, write } = checkout(t);
+  write(
+    'wide.diff',
+    [
+      '--- /dev/null',
+      '+++ b/helpers.ts',
+      '@@ -0,0 +1,81 @@',
+      ...Array.from({ length: 81 }, (_, i) => '+function helper' + i + '() { return page(); }'),
+      '--- /dev/null',
+      '+++ b/page.ts',
+      '@@ -0,0 +1 @@',
+      '+export function page() { return []; }',
+      '',
+    ].join('\n')
+  );
+  const { impact } = await capture({ cwd, patch: 'wide.diff' });
+  assert.equal(impact.symbols.length, 80);
+  assert.equal(impact.symbols.find(s => s.name === 'page')?.references.length, 8);
+});
+
+test('a Rust module exposes the changed API, not inline tests, and includes test calls beyond the diff', async t => {
+  const { cwd, git, write } = checkout(t);
+  const rust = [
+    'pub fn extensions() -> Vec<i32> {',
+    '    vec![1]',
+    '}',
+    '',
+    '#[cfg(test)]',
+    'mod tests {',
+    '    use super::*;',
+    '    #[test]',
+    '    fn supports_quarto() {',
+    '        assert_eq!(extensions(), vec![1]);',
+    '    }',
+    '    fn helper() {',
+    '        let _ = extensions();',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
+  write('markdown.rs', rust);
+  write(
+    'registry.rs',
+    [
+      '#[test]',
+      'fn smoke() {',
+      '    let values = markdown::extensions();',
+      ...Array(9).fill('    // omitted'),
+      '}',
+      '',
+      '',
+      '',
+      '',
+      'pub fn register() {',
+      '    let list = markdown::extensions();',
+      '}',
+      '',
+    ].join('\n')
+  );
+  git('add', '.');
+  git('commit', '-qm', 'test: original extensions');
+  write('markdown.rs', rust.replaceAll('vec![1]', 'vec![1, 2]'));
+  const { impact } = await capture({ cwd, callers: true });
+  assert.deepEqual(
+    impact.symbols.map(s => s.name),
+    ['extensions']
+  );
+  assert.deepEqual(
+    impact.symbols[0].references.map(r => [r.path, r.kind]),
+    [
+      ['markdown.rs', 'Test'],
+      ['markdown.rs', 'Test'],
+      ['registry.rs', 'Test'],
+      ['registry.rs', 'Caller'],
     ]
   );
 });

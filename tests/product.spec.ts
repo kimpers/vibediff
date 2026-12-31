@@ -291,7 +291,7 @@ async function mount(page: Page, html: string, session: string, summary: unknown
   return page.frameLocator('iframe');
 }
 
-test('the T3 MCP app reads remotely, requests writes only on click, and reloads a saved review', async ({
+test('the inline card keeps host approval and hands the same discussion to the T3 browser on request', async ({
   page,
 }) => {
   const h = harness();
@@ -333,6 +333,8 @@ test('the T3 MCP app reads remotely, requests writes only on click, and reloads 
     await expect(view.locator('h1')).toHaveText('Read one page at a time');
     await view.getByRole('button', { name: 'Source and connection' }).click();
     await expect(view.getByRole('dialog')).toContainText(`vibediff serve ${session} --ssh HOST --open`);
+    await expect(view.getByRole('dialog')).toContainText(`$vibediff open ${session} in the T3 browser`);
+    await expect(view.getByRole('button', { name: 'Copy T3 browser request' })).toBeVisible();
     await view.getByRole('button', { name: 'Close dialog' }).click();
     await expect(view.locator('#vibediff')).toHaveAttribute('data-theme', 'dark');
     await view.getByRole('button', { name: 'Toggle fullscreen' }).click();
@@ -360,6 +362,29 @@ test('the T3 MCP app reads remotely, requests writes only on click, and reloads 
     const reopened = await mount(page, html, session, summary);
     await expect(reopened.locator('[data-change=f2]')).toContainText('Reviewed');
     await expect(reopened.locator('.discussion')).toContainText('A third item proves another page exists.');
+    const pane = await page.context().newPage();
+    const { target, pid } = h.run('preview', session);
+    try {
+      expect(target.kind).toBe('environment-port');
+      expect(target.path).toMatch(/^\/[0-9a-f]{48}\/$/);
+      const before = requests.slice();
+      await pane.goto(`http://localhost:${target.port}${target.path}`);
+      await expect(pane.locator('[data-change=f2]')).toContainText('Reviewed');
+      const discussion = pane.locator('.discussion');
+      await discussion.getByRole('button', { name: 'Reply', exact: true }).click();
+      await discussion.getByLabel('Reply', { exact: true }).fill('sounds good!');
+      await discussion.getByRole('button', { name: 'Send reply' }).click();
+      await expect(discussion).toContainText('Yes, assert next is null.');
+      expect(requests).toEqual(before);
+      const turns = h.events().filter(e => e.args[1] === 'send');
+      expect(turns.map(e => e.args[2])).toEqual(['origin', 'origin']);
+      const reply = JSON.parse(turns[1].input.split('\n\n').at(-1)!);
+      expect(reply.prior[0].question).toBe('Does the last page have a next offset?');
+      expect(reply.question).toBe('sounds good!');
+    } finally {
+      process.kill(pid, 'SIGTERM');
+      await pane.close();
+    }
   } finally {
     await client.close();
     h.dispose();
@@ -400,6 +425,171 @@ test('a long Story jumps directly to a distant test in an expanded source file a
     await last.getByRole('button', { name: 'Comment on line 78', exact: true }).click({ modifiers: ['Shift'] });
     await expect(last.locator('.compose-top')).toContainText('L77–L78');
     await expect(last.getByLabel('Line comment')).toHaveValue('Include the assertion');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('behavior separates recorded and predicted outputs and links source, assertions and callers on mobile', async ({
+  page,
+}) => {
+  const h = harness();
+  try {
+    const { session } = h.finish(false);
+    const probe =
+      "const input = JSON.parse(require('fs').readFileSync(0));" +
+      "console.log(JSON.stringify({items:'a'.repeat(10000),next:input.side==='old'?null:5}));";
+    const { file } = h.run('verify', session, '--scenario', '1', '--', process.execPath, '-e', probe);
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.goto(pathToFileURL(file).href);
+    const chapter = page.locator('[data-change=f2]');
+    const scenario = chapter.locator('.scenario');
+    await expect(scenario).toContainText('Observed · local run');
+    await expect(scenario.locator(':scope > .outputs mark')).toHaveText(['null', '5']);
+    await scenario.getByText('Output differs from prediction', { exact: false }).click();
+    await expect(scenario.locator('.probe .outputs mark')).toHaveText(['null', '4']);
+    await expect(page.locator('[data-change=f1] .scenario')).toContainText('Predicted · not run');
+    await scenario.getByRole('button', { name: /it_stops_after_a_short_page/ }).click();
+    await expect(page.locator('.selected code')).toContainText('assert.equal');
+    await page.getByRole('button', { name: /Intent vs. implementation/ }).click();
+    await expect(page.locator('.intent-rows')).toContainText('Unexpected');
+    await page.locator('.intent-rows').getByRole('button', { name: 'src/page.ts · L6' }).click();
+    await expect(chapter.locator('.selected code')).toContainText('>= size');
+    await chapter.getByRole('button', { name: 'Explore page from diff' }).click();
+    const callers = page.getByRole('dialog', { name: 'Explore callers' });
+    await expect(callers).toContainText('Visible patch lines only');
+    await callers.getByRole('button', { name: 'Related types 1' }).click();
+    await expect(callers.locator('section .match')).toContainText('export type Page');
+    await callers.getByRole('button', { name: 'Callers 1' }).click();
+    await callers.locator('section').getByRole('button', { name: 'View diff' }).click();
+    await expect(page.locator('[data-change=f1] .selected code')).toContainText('return page(window');
+    await page.getByRole('button', { name: 'Explore callers of gallery' }).click();
+    await callers.getByRole('button', { name: 'Dependent tests 4' }).click();
+    await expect(callers.locator('section .match')).toHaveCount(4);
+    await page.keyboard.press('Escape');
+    await scenario.getByRole('button', { name: 'Write regression test' }).click();
+    const draft = await page.getByLabel('Draft comment 1').inputValue();
+    expect(draft.length).toBeLessThanOrEqual(8000);
+    expect(draft).toMatch(/Observed after.*"next":5/);
+    expect(draft).toContain('ends with next = null');
+    await page.getByRole('button', { name: 'Save notes', exact: true }).click();
+    await page.reload();
+    await expect(chapter.locator('.discussion')).toContainText('Write test');
+    expect(h.events()).toHaveLength(0);
+    for (const selector of ['.reader', '.story-bar', '.scenario'])
+      expect(
+        await page
+          .locator(selector)
+          .first()
+          .evaluate(el => el.scrollWidth - el.clientWidth)
+      ).toBe(0);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('an inline review queues across files, keeps edits after a decline and sends one correlated T3 turn', async ({
+  page,
+}) => {
+  const h = harness();
+  const client = new Client({ name: 't3-batch-fixture', version: '1' });
+  try {
+    const { session } = h.finish(true);
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, 'mcp'], env: h.env }));
+    const { contents } = await client.readResource({ uri: 'ui://vibediff/story.html' });
+    if (!('text' in contents[0])) throw new Error('Missing Story HTML');
+    const writes: string[] = [];
+    await page.exposeFunction('callTool', async (input: { name: string; arguments: Record<string, unknown> }) => {
+      if (!['vibediff_load', 'vibediff_state'].includes(input.name)) {
+        writes.push(input.name);
+        if (writes.length === 1) throw new Error('Declined');
+      }
+      return await client.callTool(input);
+    });
+    await page.setViewportSize({ width: 728, height: 880 });
+    const view = await mount(page, contents[0].text, session, { structuredContent: { session } });
+    const gallery = view.locator('[data-change=f1]');
+    const pageChange = view.locator('[data-change=f2]');
+    const review = view.getByRole('dialog', { name: 'Review drafts' });
+    await view.locator('.risk-link').click();
+    await view.getByRole('dialog').getByRole('button', { name: 'Write regression test' }).click();
+    await expect(review.getByLabel('Draft comment 1')).toHaveValue(/second page has next set to null/);
+    await review.getByRole('button', { name: 'Keep reviewing' }).click();
+    await gallery.getByRole('button', { name: 'Comment on line 6', exact: true }).click();
+    await gallery.getByLabel('Comment type').selectOption('Suggestion');
+    await gallery.getByLabel('Line comment').fill('Name this value lookahead.');
+    await gallery.getByRole('button', { name: 'Add to review' }).click();
+    await expect(gallery.locator('.queued')).toContainText('Draft · Suggestion');
+    await pageChange.getByRole('button', { name: 'Write regression test' }).click();
+    await review.locator('summary').nth(1).click();
+    await review.getByRole('button', { name: 'Remove comment 1' }).click();
+    await expect(review.locator('details[open]')).toContainText('src/gallery.ts');
+    await expect(review.getByLabel('Draft comment 2')).toHaveValue(/Four items.*offset 2/);
+    await review.getByLabel('Draft comment 1').fill('Check the reader contract.');
+    await review.getByRole('button', { name: 'Keep reviewing' }).click();
+    await view.getByRole('button', { name: 'Review drafts' }).click();
+    expect(writes).toEqual([]);
+    const submit = review.getByRole('button', { name: 'Submit review & request edits' });
+    await submit.click();
+    await expect(review.getByRole('alert')).toContainText('declined');
+    await expect(review.getByLabel('Draft comment 1')).toHaveValue('Check the reader contract.');
+    expect(h.events().filter(e => e.args[1] === 'send')).toHaveLength(0);
+    await submit.click();
+    await expect(review).toHaveCount(0);
+    await expect(gallery.locator('.discussion')).toContainText('Response for src/gallery.ts L6 · Suggestion');
+    await expect(pageChange.locator('.discussion')).toContainText('Response for src/page.ts L6 · Write test');
+    expect(writes).toEqual(['vibediff_batch', 'vibediff_batch']);
+    expect(
+      h
+        .events()
+        .filter(e => e.args[1] === 'send')
+        .map(e => e.args[2])
+    ).toEqual(['origin']);
+    await expect(view.locator('.draft-bar')).toHaveCount(0);
+  } finally {
+    await client.close();
+    h.dispose();
+  }
+});
+
+test('review since last pass highlights revised lines and reveals hidden evidence without losing a draft', async ({
+  page,
+}) => {
+  const h = harness();
+  try {
+    const first = h.finish(false);
+    const patch = join(h.cwd, 'fix.diff');
+    writeFileSync(patch, readFileSync(source, 'utf8').replace('>= size', '> size'));
+    const next = h.run('prepare', '--since', first.session, '--patch', patch);
+    const review = JSON.parse(readFileSync(example, 'utf8'));
+    review.snapshot = JSON.parse(readFileSync(next.analysis, 'utf8')).snapshot;
+    review.scenarios[0].after = review.scenarios[0].before;
+    review.findings = [];
+    review.followUps = [
+      {
+        number: 1,
+        status: 'Addressed',
+        reason: 'Only an extra item creates a next offset.',
+        evidence: [{ file: 'f2', side: 'new', line: 6 }],
+      },
+    ];
+    writeFileSync(next.analysis, JSON.stringify(review));
+    await page.goto(pathToFileURL(h.run('finish', next.session).file).href);
+    await expect(page.locator('.last-pass')).toContainText('1 new or updated · 3 unchanged');
+    await expect(page.locator('.follow-up')).toContainText('Addressed');
+    await expect(page.locator('[data-change=f4]')).toBeHidden();
+    await page.locator('.follow-up .source-links button').click();
+    await expect(page.locator('[data-revised].selected code')).toContainText('window.length > size');
+    const chapter = page.locator('[data-change=f2]');
+    await chapter.getByRole('button', { name: 'Comment on line 6', exact: true }).click();
+    await chapter.getByLabel('Line comment').fill('Keep this draft.');
+    await chapter.getByRole('button', { name: /it_stops_after_a_short_page/ }).click();
+    await expect(page.locator('[data-change=f4] .selected')).toBeInViewport();
+    await expect(chapter.getByLabel('Line comment')).toHaveValue('Keep this draft.');
+    await page.getByRole('button', { name: 'Hide unchanged' }).click();
+    await expect(page.locator('[data-change=f4]')).toBeHidden();
+    await page.getByRole('button', { name: 'Show all files' }).click();
+    await expect(page.locator('[data-change=f4]')).toBeVisible();
   } finally {
     h.dispose();
   }

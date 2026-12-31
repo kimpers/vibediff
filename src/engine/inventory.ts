@@ -85,10 +85,10 @@ export function inventory(path: string, rows: PatchRow[], sources: { old?: strin
       }
     });
     let attributes = '';
-    let current: { name: string; line: number; indent: number; touched: number[] } | undefined;
+    let current: { name: string; line: number; indent: number; firstEdit?: number; end: number } | undefined;
     function finish() {
-      if (!current?.touched.length) return;
-      const { name, line, touched } = current;
+      if (current?.firstEdit === undefined) return;
+      const { name, line, firstEdit, end } = current;
       const index = visible.get(line);
       const changed = index !== undefined && rows[index][other] === null;
       const key = JSON.stringify([
@@ -105,8 +105,8 @@ export function inventory(path: string, rows: PatchRow[], sources: { old?: strin
         name,
         side,
         declaration: line,
-        start: index ?? touched[0],
-        end: touched[touched.length - 1],
+        start: index ?? firstEdit,
+        end,
         status: changed ? (side === 'old' ? 'removed' : 'added') : 'changed',
       };
       if (side === 'new') onHead.set(key, [...matches, entry]);
@@ -132,9 +132,12 @@ export function inventory(path: string, rows: PatchRow[], sources: { old?: strin
         finish();
         current = undefined;
       }
-      if (name) current = { name, line: n, indent, touched: [] };
+      if (name) current = { name, line: n, indent, end: 0 };
       const index = visible.get(n);
-      if (current && index !== undefined && rows[index][other] === null) current.touched.push(index);
+      if (current && index !== undefined) {
+        if (rows[index][other] === null) current.firstEdit ??= index;
+        current.end = index;
+      }
       // Wrapped function parameters can close at the original indentation
       // on the very same line that opens the body, e.g. Playwright's }) => {.
       if (current && indent === current.indent && closing && !/(?:\{|=>|:)\s*(?:(?:\/\/|#).*)?$/.test(text)) {

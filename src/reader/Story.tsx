@@ -14,6 +14,7 @@ import {
   Flag,
   FlaskConical,
   GitBranch,
+  GitFork,
   GitPullRequest,
   Keyboard,
   ListTree,
@@ -28,11 +29,13 @@ import {
   X,
 } from 'lucide-preact';
 import type { Bridge } from './bridge';
-import type { Progress, Question, ReaderData, Report } from '../engine/session';
-import { label, quote } from '../selection';
+import type { Draft, Progress, Question, ReaderData, Report } from '../engine/session';
+import { commentRules, label, quote } from '../selection';
 import { Stats } from '../Patch';
 import { DiscussionDiff, group, pending, type Target } from './Discussions';
 import { Architecture, CopyText, Finding, TestNames, TestSearch } from './Evidence';
+import { Behavior, Callers, EarlierNotes, Intent, LastPass, type SymbolMatch } from './Changes';
+import { messageId, ReviewDrafts, type LocalDraft } from './Batch';
 
 type File = Report['files'][number];
 type Risk = Report['findings'][number];
@@ -48,8 +51,9 @@ const names = {
   source: 'Source & connection',
   keys: 'Keyboard shortcuts',
   raw: 'Captured patch',
+  drafts: 'Review drafts',
 };
-type Panel = keyof typeof names | Risk;
+type Panel = keyof typeof names | Risk | SymbolMatch;
 
 function Dialog({ name, close, children }: { name: string; close: () => void; children: ComponentChildren }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -118,6 +122,8 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Could not s
 function Source({ data, bridge, raw }: { data: ReaderData; bridge: Bridge; raw: () => void }) {
   const { report, thread, threadUrl } = data;
   const sshCommand = `vibediff serve ${data.session} --ssh HOST --open`;
+  const browserRequest = `$vibediff open ${data.session} in the T3 browser`;
+  const again = `$vibediff review changes since ${data.session}`;
   const [error, fail] = useState('');
   async function open(url: string) {
     try {
@@ -185,6 +191,29 @@ function Source({ data, bridge, raw }: { data: ReaderData; bridge: Bridge; raw: 
           when submitted.
         </p>
       )}
+      {data.session && (
+        <section class="resume-elsewhere">
+          <h3>Review since this pass</h3>
+          <p>After the next edit, ask for a fresh Story. Unchanged files keep their saved progress.</p>
+          <div>
+            <code>{again}</code>
+            <CopyText what="follow-up review request" text={again} />
+          </div>
+        </section>
+      )}
+      {bridge.mode === 't3' && thread && (
+        <section class="resume-elsewhere">
+          <h3>One-click comments in the T3 browser</h3>
+          <p>
+            T3 confirms each send in this card. Paste this request in the same thread to open the saved discussion
+            in the browser pane. Send and Reply work there without a second prompt.
+          </p>
+          <div>
+            <code>{browserRequest}</code>
+            <CopyText what="T3 browser request" text={browserRequest} />
+          </div>
+        </section>
+      )}
       {bridge.mode !== 'file' && (
         <section class="resume-elsewhere">
           <h3>Open on another computer</h3>
@@ -209,6 +238,20 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
   const { report, thread } = data;
   const { files } = report;
   const byId = useMemo(() => new Map(files.map(f => [f.id, f])), [files]);
+  const revisions = useMemo(() => new Map(report.since?.files.map(f => [f.file, f])), [report]);
+  const [changedOnly, filter] = useState(
+    !!report.since?.files.some(f => f.status === 'Unchanged') &&
+      report.since.files.some(f => f.status !== 'Unchanged')
+  );
+  const visibleFiles = changedOnly ? files.filter(f => revisions.get(f.id)?.status !== 'Unchanged') : files;
+  const symbols = useMemo(() => {
+    const byFile = new Map<string, SymbolMatch[]>();
+    for (const symbol of report.impact?.symbols ?? []) {
+      if (!byFile.has(symbol.file)) byFile.set(symbol.file, []);
+      byFile.get(symbol.file)!.push(symbol);
+    }
+    return byFile;
+  }, [report]);
   const totals = useMemo(
     () =>
       files.reduce(
@@ -226,11 +269,44 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
   const [saving, setSaving] = useState(false);
   const [messages, setMessages] = useState(data.messages);
   const [panel, show] = useState<Panel>();
+  const [batch, queue] = useState<{ id: string; comments: LocalDraft[] }>(() => ({
+    id: messageId(),
+    comments: [],
+  }));
+  const [submitting, submittingReview] = useState(false);
+  const drafts = useMemo(() => {
+    const byFile = new Map<string, Draft[]>();
+    for (const d of batch.comments) {
+      if (!byFile.has(d.range.file)) byFile.set(d.range.file, []);
+      byFile.get(d.range.file)!.push(d);
+    }
+    return byFile;
+  }, [batch]);
+  const editDrafts = useCallback(() => show('drafts'), []);
+  const stage = useCallback(
+    (draft: Draft, open: boolean) => {
+      if (batch.comments.length >= commentRules.batchSize)
+        throw new Error(
+          'Submit or remove a draft before adding more. A review holds ' + commentRules.batchSize + ' comments.'
+        );
+      queue(current => ({ id: messageId(), comments: [...current.comments, { ...draft, key: messageId() }] }));
+      if (open) show('drafts');
+    },
+    [batch.comments.length]
+  );
   const [target, setTarget] = useState<Target>();
   const [active, read] = useState('top');
   const [outline, toc] = useState(false);
   const [notice, notify] = useState('');
   const [error, warn] = useState('');
+  function requestTest(draft: Draft) {
+    try {
+      stage(draft, true);
+    } catch (err) {
+      show(undefined);
+      warn(errorText(err));
+    }
+  }
   const [saveError, saveFailed] = useState('');
   const [connectionError, disconnected] = useState('');
   const paper = useRef<HTMLElement>(null);
@@ -247,11 +323,12 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
   }, [topics]);
   const { viewed, flagged, resolved } = progress;
   const openNotes = topics.filter(t => !resolved.includes(t.root)).length + flagged.length;
-  const first = files.find(f => !viewed.includes(f.id));
+  const first = visibleFiles.find(f => !viewed.includes(f.id));
   const dirty = progress !== saved;
   const waiting = messages.some(pending);
 
   function jump(t: Target) {
+    if (revisions.get(t.file)?.status === 'Unchanged') filter(false);
     toc(false);
     show(undefined);
     read(t.file);
@@ -282,13 +359,13 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
   }, [target]);
   function scroll() {
     const page = paper.current!;
-    if (page.scrollTop <= 0) return read('top');
+    if (page.scrollTop <= 0 || !visibleFiles.length) return read('top');
     const top = page.getBoundingClientRect().top;
     const visible = [...page.querySelectorAll<HTMLElement>('[data-change]')].filter(
-      el => el.getBoundingClientRect().top < top + 135
+      el => el.getClientRects().length && el.getBoundingClientRect().top < top + 135
     );
     const bottom = page.scrollTop + page.clientHeight >= page.scrollHeight - 2;
-    read(bottom ? files.at(-1)!.id : (visible.at(-1)?.dataset.change ?? 'top'));
+    read(bottom ? visibleFiles.at(-1)!.id : (visible.at(-1)?.dataset.change ?? 'top'));
   }
   function save(next: Progress) {
     setSaving(true);
@@ -325,6 +402,24 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
     },
     [bridge]
   );
+  async function submitReview() {
+    if (submitting) return;
+    submittingReview(true);
+    try {
+      const entries = await bridge.batch({
+        id: batch.id,
+        comments: batch.comments.map(({ key: _key, ...draft }) => draft),
+      });
+      setMessages(current => [...current, ...entries.filter(e => !current.some(m => m.id === e.id))]);
+      disconnected('');
+      queue({ id: messageId(), comments: [] });
+      const first = entries[0];
+      jump({ file: first.range.file, range: first.range, root: first.root });
+      notify(thread ? 'Review sent to ' + thread : 'Review notes saved');
+    } finally {
+      submittingReview(false);
+    }
+  }
   async function refresh() {
     try {
       const state = await bridge.state();
@@ -378,16 +473,16 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
         e.altKey ||
         e.metaKey ||
         e.isComposing ||
-        (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable]')
+        (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')
       )
         return;
       const k = e.key.toLowerCase();
       if (k === 'j' || k === 'k') {
-        const i = files.findIndex(f => f.id === active) + (k === 'j' ? 1 : -1);
+        const i = visibleFiles.findIndex(f => f.id === active) + (k === 'j' ? 1 : -1);
         if (i < 0) goTop();
-        else if (i < files.length) jump({ file: files[i].id });
-      } else if ((k === 'f' || k === 'v') && !e.repeat)
-        toggle(k === 'f' ? 'flagged' : 'viewed', active === 'top' ? files[0].id : active);
+        else if (i < visibleFiles.length) jump({ file: visibleFiles[i].id });
+      } else if ((k === 'f' || k === 'v') && !e.repeat && visibleFiles.length)
+        toggle(k === 'f' ? 'flagged' : 'viewed', active === 'top' ? visibleFiles[0].id : active);
       else if (k === 'n') show('notes');
       else if (k === '?') show('keys');
       else if (k === '/' || k === 't') show('tests');
@@ -408,7 +503,7 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
           </b>
         </div>
         <div class="progress-track">
-          <span style={{ width: (viewed.length / files.length) * 100 + '%' }} />
+          <span style={{ width: (files.length ? viewed.length / files.length : 1) * 100 + '%' }} />
         </div>
       </div>
     );
@@ -425,14 +520,24 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
   function chapter(file: File, i: number) {
     const seen = viewed.includes(file.id);
     const flag = flagged.includes(file.id);
+    const revision = revisions.get(file.id);
+    const functions = symbols.get(file.id);
     return (
-      <section class="chapter" key={file.id}>
+      <section class="chapter" key={file.id} hidden={changedOnly && revision?.status === 'Unchanged'}>
         <span class="chapter-number">{String(i + 1).padStart(2, '0')}</span>
         <article class="change" data-change={file.id}>
           <div class="file-category">
             <span class={'category ' + file.kind.toLowerCase().split(' ')[0]}>{file.kind}</span>
             {file.status !== 'Modified' && <span>{file.status}</span>}
             {file.mode && <code>{file.mode}</code>}
+            {revision && (
+              <span class={'revision ' + revision.status}>
+                {revision.status === 'New' ? 'New this pass' : revision.status}
+                {revision.rows.length > 0 && ' · ' + revision.rows.length + ' highlighted'}
+                {revision.wholeFile && ' · Large revision, review the whole file'}
+              </span>
+            )}
+            {!!revision?.removed && <span>{revision.removed} prior patch lines removed</span>}
           </div>
           <h2>{file.title}</h2>
           {file.previous && (
@@ -469,6 +574,27 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
             )}
             <TestNames file={file} tests={file.tests} jump={jump} />
           </div>
+          {report.scenarios
+            ?.filter(s => s.file === file.id)
+            .map((scenario, index) => (
+              <Behavior
+                key={index}
+                {...{ report, scenario, jump }}
+                session={data.session}
+                request={requestTest}
+              />
+            ))}
+          {!!functions?.length && (
+            <div class="symbol-links">
+              <GitFork size={15} /> Explore callers
+              {functions.map((symbol, i) => (
+                <button key={i} onClick={() => show(symbol)} aria-label={'Explore callers of ' + symbol.name}>
+                  <code>{symbol.name}()</code> <span>{symbol.references.length}</span>
+                  <ArrowUpRight />
+                </button>
+              ))}
+            </div>
+          )}
           <DiscussionDiff
             file={file}
             defer={totals.added + totals.removed > 1200}
@@ -479,6 +605,12 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
             resolve={resolve}
             send={send}
             finding={show}
+            drafts={drafts.get(file.id)}
+            stage={stage}
+            editDrafts={editDrafts}
+            symbols={functions}
+            inspect={show}
+            revised={revision?.rows}
           />
           <div class="review-actions">
             <button class="plain-btn" aria-pressed={flag} onClick={() => toggle('flagged', file.id)}>
@@ -520,7 +652,7 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
           )}
           {(!!topics.length || !!flagged.length) && <CopyText what="review notes" text={summary} />}
         </div>
-        {!topics.length && !flagged.length && (
+        {!topics.length && !flagged.length && !data.detached?.length && (
           <div class="empty-notes">
             <MessagesSquare />
             <h3>No review notes yet</h3>
@@ -562,6 +694,7 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
             </button>
           );
         })}
+        <EarlierNotes detached={data.detached} />
       </section>
     );
   }
@@ -635,6 +768,17 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
             </button>
           )}
         </div>
+        {batch.comments.length > 0 && (
+          <div class="draft-bar">
+            <b>
+              {batch.comments.length} {batch.comments.length === 1 ? 'draft' : 'drafts'}
+            </b>
+            <span>Unsent · kept in this view</span>
+            <button class="primary" onClick={editDrafts}>
+              Review drafts <ChevronRight />
+            </button>
+          </div>
+        )}
         {bridge.volatile && (
           <div class="notice">Storage unavailable. Notes and progress last until this view closes.</div>
         )}
@@ -672,7 +816,7 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
               Overview
             </button>
             {Object.entries(headings).map(([kind, name]) => {
-              const list = files.filter(file => file.kind === kind);
+              const list = visibleFiles.filter(file => file.kind === kind);
               return (
                 list.length > 0 && (
                   <section key={kind}>
@@ -728,6 +872,17 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
                 {report.generator}
                 {report.analyzed && ' · ' + totals.tests + ' changed ' + (totals.tests === 1 ? 'test' : 'tests')}
               </div>
+              <LastPass
+                {...{ report, jump }}
+                filter={changedOnly}
+                toggle={() => {
+                  filter(!changedOnly);
+                  goTop();
+                }}
+                detached={data.detached?.length ?? 0}
+                notes={() => show('notes')}
+              />
+              <Intent {...{ report, jump }} />
               {report.warnings.map((warning, i) => (
                 <div class="capture-warning" key={i}>
                   <CircleAlert size={15} />
@@ -746,6 +901,10 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
               ))}
               <Architecture report={report} jump={jump} />
             </div>
+            {!files.length && <p class="no-match">No changes remain in this comparison.</p>}
+            {files.length > 0 && !visibleFiles.length && (
+              <p class="no-match">All files are unchanged since the last pass.</p>
+            )}
             {files.map(chapter)}
             <div class="end-story">
               {meter()}
@@ -762,9 +921,30 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
         </section>
       </main>
       {panel && (
-        <Dialog name={typeof panel === 'string' ? names[panel] : 'Review finding'} close={() => show(undefined)}>
+        <Dialog
+          name={
+            typeof panel === 'string'
+              ? names[panel]
+              : 'definition' in panel
+                ? 'Explore callers'
+                : 'Review finding'
+          }
+          close={() => {
+            if (!submitting) show(undefined);
+          }}
+        >
           {panel === 'keys' ? (
             <Shortcuts />
+          ) : panel === 'drafts' ? (
+            <ReviewDrafts
+              drafts={batch.comments}
+              report={report}
+              thread={thread}
+              busy={submitting}
+              change={comments => queue({ id: messageId(), comments })}
+              send={submitReview}
+              close={() => show(undefined)}
+            />
           ) : panel === 'source' ? (
             <Source data={data} bridge={bridge} raw={() => show('raw')} />
           ) : panel === 'notes' ? (
@@ -776,8 +956,10 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
               <CopyText what="raw patch" text={report.raw} />
               <pre>{report.raw}</pre>
             </div>
+          ) : 'definition' in panel ? (
+            <Callers report={report} symbol={panel} jump={jump} />
           ) : (
-            <Finding report={report} note={panel} jump={jump} connected={!!thread} />
+            <Finding report={report} note={panel} jump={jump} connected={!!thread} request={requestTest} />
           )}
         </Dialog>
       )}

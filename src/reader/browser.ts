@@ -1,5 +1,6 @@
 import { display, failure, type Bridge } from './bridge';
 import type { Report, State } from '../engine/session';
+import { messageId } from './Batch';
 
 function open(url: string) {
   window.open(url, '_blank', 'noopener,noreferrer');
@@ -28,6 +29,14 @@ function portable(report: Report) {
     volatile,
     state: async () => state,
     save: async progress => update({ ...state, progress }),
+    batch: async batch => {
+      const entries = batch.comments.map(comment => {
+        const id = messageId();
+        return { ...comment, id, root: id, at: Date.now(), local: true as const };
+      });
+      update({ ...state, messages: [...state.messages, ...entries] });
+      return entries;
+    },
     comment: async q => {
       const m = { ...q, root: q.root ?? q.id, at: Date.now(), local: true as const };
       update({ ...state, messages: [...state.messages, m] });
@@ -58,6 +67,7 @@ async function browser() {
     open,
     state: () => call('state'),
     comment: q => call('comment', q),
+    batch: batch => call('batch', batch),
     save: p => call('progress', p),
   });
 }

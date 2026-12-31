@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
-import { ReviewSession, progressSchema, questionSchema } from './session.ts';
+import { ReviewSession, batchSchema, progressSchema, questionSchema } from './session.ts';
 
 // This server has no free-form shell, recipient or filesystem tools. The agent
 // opens a finished session. The rest of the API belongs only to the Story app.
@@ -89,6 +89,16 @@ export async function startApp(version: string) {
     ({ session, comment }) => result(new ReviewSession(session).comment(comment, closing.signal))
   );
   server.registerTool(
+    'vibediff_batch',
+    {
+      title: 'Submit one review to the invoking thread, including any requested edits',
+      inputSchema: { ...input, batch: batchSchema },
+      _meta: app,
+      annotations: { ...write, openWorldHint: true },
+    },
+    ({ session, batch }) => result({ messages: new ReviewSession(session).batch(batch, closing.signal) })
+  );
+  server.registerTool(
     'vibediff_save',
     {
       title: 'Save review progress locally',
@@ -113,7 +123,7 @@ export async function startApp(version: string) {
   await server.connect(new StdioServerTransport());
 }
 
-// For a browser on a different computer, speak the same four operations
+// For a browser on a different computer, speak the same review operations
 // through SSH stdio. The remote command is fixed and contains no review data.
 export async function overSsh(host: string, session: string, version: string) {
   if (!/^(?:[a-zA-Z0-9_][\w.-]*@)?[a-zA-Z0-9_][\w.-]*$/.test(host)) {
@@ -175,6 +185,8 @@ export async function overSsh(host: string, session: string, version: string) {
     data: () => call('vibediff_load'),
     state: () => call('vibediff_state'),
     comment: comment => call('vibediff_comment', { comment }),
+    batch: async batch =>
+      (await call<{ messages: import('./session.ts').Exchange[] }>('vibediff_batch', { batch })).messages,
     saveProgress: async progress => {
       await call('vibediff_save', { progress });
     },

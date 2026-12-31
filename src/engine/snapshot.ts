@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, realpathSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { applyPatch, parsePatch, reversePatch, type StructuredPatch } from 'diff';
 import { z } from 'zod';
 import { decode, run } from './command.ts';
 import { inventory, testPath, type TestCase } from './inventory.ts';
+import { explore, patchImpact, sourceCode, type Impact, type Search } from './impact.ts';
+import type { Pass, Retained } from './pass.ts';
 
 export type PatchRow = {
   old: number | null;
@@ -28,16 +30,21 @@ export type PatchFile = {
 export type Snapshot = {
   id: string;
   source: 'local' | 'github' | 'patch';
+  checkout?: string;
   repo: string;
   title: string;
   base: string;
   head: string;
   url?: string;
+  goals?: string[];
+  impact?: Impact;
+  since?: Pass;
+  retained?: Retained;
   warnings: string[];
   files: PatchFile[];
   raw: string;
 };
-type Input = {
+export type Source = {
   cwd: string;
   pr?: string;
   patch?: string;
@@ -46,8 +53,10 @@ type Input = {
   base?: string;
   head?: string;
   paths?: string[];
+  callers?: boolean;
 };
 type Capture = Omit<Snapshot, 'id' | 'files'> & {
+  search?: Search;
   context?: (file: PatchFile) => Promise<{ old: string } | { new: string }>;
   expected?: { files: number; added: number; removed: number };
 };
@@ -130,10 +139,14 @@ function patchFile(patch: StructuredPatch, i: number, header?: string): PatchFil
   };
 }
 
-async function materialize({ context, expected, ...source }: Capture): Promise<Snapshot> {
+async function materialize(
+  { context, expected, search, ...source }: Capture,
+  allowEmpty: boolean
+): Promise<Snapshot> {
   const { raw, warnings } = source;
   checkSize(Buffer.byteLength(raw));
-  if (!raw.trim()) throw new Error('No changes in this comparison. Check the base, paths, or --untracked.');
+  if (!allowEmpty && !raw.trim())
+    throw new Error('No changes in this comparison. Check the base, paths, or --untracked.');
   if (/^diff --(?:cc|combined) /m.test(raw))
     throw new Error('Resolve merge conflicts before generating a review.');
   if (/^GIT binary patch$/m.test(raw))
@@ -141,7 +154,7 @@ async function materialize({ context, expected, ...source }: Capture): Promise<S
   const patches = parsePatch(raw);
   const headers = raw.match(/^diff --git .*$/gm);
   const files = patches.map((p, i) => patchFile(p, i, headers?.[i]));
-  if (!files.length || (headers && headers.length !== files.length))
+  if ((!files.length && raw.trim()) || (headers && headers.length !== files.length))
     throw new Error('Incomplete file inventory in the diff.');
   if (
     expected &&
@@ -153,41 +166,45 @@ async function materialize({ context, expected, ...source }: Capture): Promise<S
       'GitHub returned an incomplete diff. Fetch the PR locally and review its base and head instead.'
     );
   }
+  const full = new Map<string, { old?: string; new?: string }>();
+  let remaining = 12_000_000;
   for (const [i, file] of files.entries()) {
     if (file.binary) {
       warnings.push(file.path + ' is binary. Only its metadata is available.');
       continue;
     }
     if (!file.rows.length) continue;
-    let sources = {};
-    // Look outside the hunk only to recover names of enclosing tests. Rebuild
-    // the other side in memory from the exact patch, never the moving checkout.
-    if (
-      context &&
-      (testPath(file.path) || file.path.endsWith('.rs')) &&
-      file.status !== 'Added' &&
-      file.status !== 'Deleted'
-    ) {
+    let sources: { old?: string; new?: string } = {};
+    // Recover enclosing declarations from a pinned side. Rebuild the other
+    // side in memory from the exact patch, never the moving checkout.
+    const tests = testPath(file.path) || file.path.endsWith('.rs');
+    const expand = search && remaining > 0 && full.size < 48 && sourceCode(file.path);
+    if (context && (tests || expand) && file.status !== 'Added' && file.status !== 'Deleted') {
       try {
         const side = await context(file);
         const base = 'old' in side;
         const other = applyPatch(base ? side.old : side.new, base ? patches[i] : reversePatch(patches[i]));
         if (other === false) throw new Error('context mismatch');
         sources = base ? { ...side, new: other } : { ...side, old: other };
+        if (expand) {
+          remaining -= other.length;
+          full.set(file.id, sources);
+        }
       } catch {
-        warnings.push('Only tests visible in the patch could be indexed for ' + file.path + '.');
+        if (tests) warnings.push('Only tests visible in the patch could be indexed for ' + file.path + '.');
       }
     }
-    file.tests = inventory(file.path, file.rows, sources);
+    file.tests = inventory(file.path, file.rows, tests ? sources : {});
   }
   const id = createHash('sha256')
     .update(JSON.stringify([source.source, source.repo, source.url, source.base, source.head, raw]))
     .digest('hex');
-  return { ...source, files, id };
+  const impact = search ? await explore(files, full, search) : patchImpact(files);
+  return { ...source, files, id, impact };
 }
 
-async function gitCapture(input: Input): Promise<Capture> {
-  const cwd = (await run('git', ['rev-parse', '--show-toplevel'], input)).trimEnd();
+async function gitCapture(input: Source, pinnedBase?: string): Promise<Capture> {
+  const cwd = realpathSync((await run('git', ['rev-parse', '--show-toplevel'], input)).trimEnd());
   const git = (args: string[], accept?: number[]) =>
     run('git', ['--no-pager', '-c', 'core.quotePath=false', ...args], { cwd, accept });
   const commit = async (ref: string) =>
@@ -196,9 +213,11 @@ async function gitCapture(input: Input): Promise<Capture> {
     ? await commit(input.head)
     : (await git(['rev-parse', '-q', '--verify', 'HEAD'], [1])).trim();
   if (input.base && !head) throw new Error('A base comparison needs a committed head.');
-  const base = input.base
-    ? (await git(['merge-base', await commit(input.base), head])).trim()
-    : head || (await git(['hash-object', '-t', 'tree', '--stdin'])).trim();
+  const base =
+    pinnedBase ??
+    (input.base
+      ? (await git(['merge-base', await commit(input.base), head])).trim()
+      : head || (await git(['hash-object', '-t', 'tree', '--stdin'])).trim());
   const args = [
     'diff',
     '--no-color',
@@ -242,6 +261,8 @@ async function gitCapture(input: Input): Promise<Capture> {
   const repo = basename(cwd);
   return {
     source: 'local',
+    checkout: cwd,
+    search: input.callers ? { cwd, staged: input.staged, ref: input.head ? head : undefined } : undefined,
     repo,
     base,
     head: target,
@@ -269,7 +290,7 @@ const pull = z.object({
   base: z.object({ sha: oid }),
   head: z.object({ sha: oid, repo: z.object({ full_name: repository }).nullish() }),
 });
-async function githubCapture({ pr, cwd }: Input): Promise<Capture> {
+async function githubCapture({ pr, cwd, callers }: Source): Promise<Capture> {
   const gh = (args: string[]) => run('gh', args, { cwd });
   const url = pr!.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)(?:\/files)?\/?$/);
   const shorthand = pr!.match(/^(?:([\w.-]+\/[\w.-]+)#)?([1-9]\d*)$/);
@@ -288,6 +309,7 @@ async function githubCapture({ pr, cwd }: Input): Promise<Capture> {
   }
   return {
     source: 'github',
+    search: callers ? { cwd, github: before.head.repo?.full_name ?? repo, sha: before.head.sha } : undefined,
     repo,
     title: before.title,
     base: before.base.sha,
@@ -311,7 +333,10 @@ async function githubCapture({ pr, cwd }: Input): Promise<Capture> {
   };
 }
 
-export async function capture(input: Input): Promise<Snapshot> {
+export async function capture(
+  input: Source,
+  { allowEmpty = false, pinnedBase }: { allowEmpty?: boolean; pinnedBase?: string } = {}
+): Promise<Snapshot> {
   const { pr, patch, staged, untracked, head, base, paths } = input;
   if ((pr || patch) && ((pr && patch) || staged || untracked || head || base || paths?.length)) {
     throw new Error('Use one source. Git options apply only to local comparisons.');
@@ -331,15 +356,18 @@ export async function capture(input: Input): Promise<Snapshot> {
       chunks.push(chunk);
     }
     const raw = decode(Buffer.concat(chunks));
-    return materialize({
-      source: 'patch',
-      title: patch === '-' ? 'Piped diff' : basename(patch),
-      repo: 'Patch',
-      base: 'Before',
-      head: 'After',
-      raw,
-      warnings: [],
-    });
+    return materialize(
+      {
+        source: 'patch',
+        title: patch === '-' ? 'Piped diff' : basename(patch),
+        repo: 'Patch',
+        base: 'Before',
+        head: 'After',
+        raw,
+        warnings: [],
+      },
+      allowEmpty
+    );
   }
-  return materialize(pr ? await githubCapture(input) : await gitCapture(input));
+  return materialize(pr ? await githubCapture(input) : await gitCapture(input, pinnedBase), allowEmpty);
 }

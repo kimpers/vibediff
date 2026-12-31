@@ -41,6 +41,49 @@
     {"file":"f4","name":"it_keeps_the_lookahead_for_the_next_page","line":13,"side":"new","motivation":"With three items available, the first page must contain two and resume at offset 2. The extra item must stay out of the visible results."},
     {"file":"f4","name":"it_stops_after_a_short_page","line":18,"side":"new","motivation":"A single item yields no next offset. This prevents a redundant request when the last page is short."}
   ],
+  "scenarios": [
+    {
+      "file": "f2", "side": "new", "line": 6,
+      "title": "A full final page",
+      "input": "Four items (owl, fox, bee, cat), offset 2, page size 2",
+      "before": "{\"items\":[\"bee\",\"cat\"],\"next\":null}",
+      "after": "{\"items\":[\"bee\",\"cat\"],\"next\":4}",
+      "assertions": [
+        {"file":"f4","side":"new","line":19,"name":"it_stops_after_a_short_page"}
+      ],
+      "missingTest": "Assert that the second page of four items ends with next = null. The short-page test has only one item left."
+    },
+    {
+      "file": "f1", "side": "new", "line": 6,
+      "title": "Read only the first page and its lookahead",
+      "input": "Four items (owl, fox, bee, cat), offset 0, page size 2",
+      "before": "Receives all 4 items. Shows owl and fox, then offers offset 2.",
+      "after": "Requests 3 items. Shows owl and fox, then offers offset 2.",
+      "assertions": [
+        {"file":"f4","side":"new","line":15,"name":"it_keeps_the_lookahead_for_the_next_page"}
+      ],
+      "missingTest": "Record the read arguments and assert a single call with offset 0 and count 3."
+    }
+  ],
+  "intent": [
+    {
+      "kind": "Assumption",
+      "goal": "Keep the gallery’s public pagination behavior while bounding each read.",
+      "status": "Partial",
+      "explanation": "The extra row limits the read. The output changes on a full final page, which the three-item example never reaches.",
+      "evidence": [{"file":"f1","side":"new","line":6},{"file":"f2","side":"new","line":6}],
+      "assertions": [{"file":"f4","side":"new","line":10,"name":"it_renders_all_items"}]
+    },
+    {
+      "kind": "Unexpected",
+      "goal": "Callers now have to supply a read function.",
+      "status": "Unclear",
+      "explanation": "Switching the argument from an array to a callback changes the public interface. The patch gives no migration plan for existing consumers.",
+      "evidence": [{"file":"f1","side":"new","line":5}],
+      "assertions": []
+    }
+  ],
+  "followUps": [],
   "findings": [
     {
       "file":"f2","side":"new","line":6,

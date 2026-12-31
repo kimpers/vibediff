@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { test } from 'node:test';
-import { copyFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { zipSync, strToU8 } from 'fflate';
+import { copyFileSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { validateReview } from '../src/engine/review.ts';
 import { capture } from '../src/engine/snapshot.ts';
-import { example, harness, source } from './harness.ts';
+import { cli, example, harness, source } from './harness.ts';
 
 test('an explanation cannot quietly omit a file or test, cite another revision, or invent evidence', async () => {
   const snapshot = await capture({ cwd: process.cwd(), patch: source });
@@ -18,12 +21,130 @@ test('an explanation cannot quietly omit a file or test, cite another revision, 
     [r => (r.tests[0].name = 'renders all items'), /does not match/],
     [r => (r.findings[0].line = 300), /outside the diff/],
     [r => (r.architecture[0].from = 'f172'), /missing module/],
+    [r => (r.scenarios[0].observation = {}), /Unrecognized key/],
+    [r => (r.scenarios[0].assertions[0].line = 10), /does not belong to test/],
+    [r => (r.intent[0].kind = 'Requested'), /Unknown or duplicate requested goal/],
+    [r => (r.intent[0].evidence[0].line = 99), /Evidence outside/],
+    [r => r.scenarios.pop(), /needs a before and after/],
   ];
   for (const [edit, expected] of invalid) {
     const copy = structuredClone(review);
     edit(copy);
     assert.throws(() => validateReview(snapshot, copy), expected);
   }
+});
+
+test('an assertion following changed setup belongs to its test, up to the next declaration', async t => {
+  const h = harness();
+  t.after(h.dispose);
+  const patch = join(h.cwd, 'setup.diff');
+  writeFileSync(
+    patch,
+    [
+      '--- a/view.test.ts',
+      '+++ b/view.test.ts',
+      '@@ -1,5 +1,5 @@',
+      " test('loading', () => {",
+      '-  const value = oldData();',
+      '+  const value = newData();',
+      '   expect(value).toEqual(3);',
+      ' });',
+      " test('other', () => expect(0).toBe(0));",
+      '',
+    ].join('\n')
+  );
+  const snapshot = await capture({ cwd: h.cwd, patch });
+  const review = JSON.parse(readFileSync(example, 'utf8'));
+  const assertion = { file: 'f1', side: 'new', name: 'loading', line: 3 };
+  const location = { file: 'f1', side: 'new', line: 2 };
+  Object.assign(review, {
+    snapshot: snapshot.id,
+    changes: [{ ...review.changes[2], file: 'f1' }],
+    tests: [{ ...assertion, line: 1, motivation: 'Checks loading.' }],
+    scenarios: [{ ...review.scenarios[0], ...location, assertions: [assertion] }],
+    intent: [{ ...review.intent[0], evidence: [location], assertions: [assertion] }],
+    modules: [],
+    findings: [],
+    architecture: [],
+    trace: [],
+  });
+  validateReview(snapshot, review);
+  assertion.line = 5;
+  assert.throws(() => validateReview(snapshot, review), /does not belong to test/);
+});
+
+test('intent follows the supplied goal and only a successful pair of trusted runs can record behavior', t => {
+  const h = harness();
+  t.after(h.dispose);
+  const review = JSON.parse(readFileSync(example, 'utf8'));
+  const goal = review.intent[0].goal;
+  const { analysis, request, session } = h.run('prepare', '--patch', source, '--goal', goal);
+  assert.deepEqual(JSON.parse(readFileSync(request, 'utf8').split('\n\n').at(-1)).goals, [goal]);
+  writeFileSync(analysis, JSON.stringify(review));
+  assert.throws(() => h.run('finish', session), /Missing intent assessment/);
+  review.intent[0].kind = 'Requested';
+  writeFileSync(analysis, JSON.stringify(review));
+  h.run('finish', session);
+  const verify = (...args) => h.run('verify', session, '--scenario', '1', '--', process.execPath, ...args);
+  const { file, scenario, ...executed } = verify(resolve('sample/replay-paging.mjs'));
+  assert.equal(scenario, 1);
+  const previous = readFileSync(file, 'utf8');
+  assert.deepEqual(JSON.parse(executed.before), { items: ['bee', 'cat'], next: null });
+  assert.deepEqual(JSON.parse(executed.after), { items: ['bee', 'cat'], next: 4 });
+  assert.throws(
+    () =>
+      verify(
+        '-e',
+        "const data=JSON.parse(require('fs').readFileSync(0)); if(data.side==='new') process.exit(1); console.log('other');"
+      ),
+    /request failed/
+  );
+  const story = JSON.parse(readFileSync(join(analysis, '..', 'story.json'), 'utf8'));
+  assert.deepEqual(story.scenarios[0].observation, executed);
+  assert.equal(story.scenarios[1].observation, undefined);
+  assert.equal(readFileSync(file, 'utf8'), previous);
+  assert.deepEqual(h.events(), []);
+});
+
+test('two probes can execute together and both observations reach the saved and portable Story', async t => {
+  const h = harness();
+  t.after(h.dispose);
+  const { file, session } = h.finish(false);
+  const lock = join(file, '..', 'publication.lock');
+  const original = readFileSync(file, 'utf8');
+  const runner = [
+    "const fs = require('node:fs');",
+    'const { scenario, side } = JSON.parse(fs.readFileSync(0));',
+    "if (side === 'new') fs.writeFileSync('ready-' + scenario, '');",
+    "console.log('measurement-' + scenario + '-' + side);",
+  ].join('\n');
+  writeFileSync(lock, JSON.stringify({ owner: process.pid }));
+  const runs = Promise.all(
+    ['1', '2'].map(n =>
+      promisify(execFile)(
+        process.execPath,
+        [cli, 'verify', session, '--scenario', n, '--', process.execPath, '-e', runner],
+        { cwd: h.cwd, env: h.env }
+      )
+    )
+  );
+  try {
+    await t.waitFor(() => assert.ok(['1', '2'].every(n => existsSync(join(h.cwd, 'ready-' + n)))), {
+      timeout: 10000,
+    });
+    assert.ok(readFileSync(file, 'utf8') === original);
+  } finally {
+    unlinkSync(lock);
+    await runs;
+  }
+  const saved = JSON.parse(readFileSync(join(file, '..', 'story.json'), 'utf8'));
+  const html = readFileSync(file, 'utf8');
+  const portable = JSON.parse(html.match(/id="boot">(.+?)<\/script>/)[1]).report;
+  assert.deepEqual(
+    saved.scenarios.map(s => s.observation.after),
+    ['measurement-1-new', 'measurement-2-new']
+  );
+  assert.deepEqual(portable.scenarios, saved.scenarios);
 });
 
 test('gh reads pin both sides and refuse changed or incomplete PRs', t => {
@@ -66,6 +187,49 @@ test('a PR assertion finds its wrapped Playwright test in the pinned head of a f
   ]);
 });
 
+test('PR callers come from the pinned fork and stay out of portable files and reviewer prompts', t => {
+  const h = harness();
+  t.after(h.dispose);
+  h.behavior('callers');
+  const { request, session } = h.run('prepare', '--pr', 'team/gallery#29', '--callers');
+  const endpoints = h.events().map(e => e.args.at(-1));
+  assert.ok(endpoints.includes('repos/fork/gallery/git/trees/' + 'a'.repeat(40) + '?recursive=1'));
+  assert.ok(endpoints.includes('repos/fork/gallery/git/blobs/' + 'c'.repeat(40)));
+  const meta = JSON.parse(readFileSync(join(request, '..', 'capture.json'), 'utf8'));
+  const fn = meta.snapshot.impact.symbols.find(s => s.name === 'gallery');
+  assert.ok(fn.references.some(r => r.path === 'client.ts' && r.kind === 'Caller'));
+  const review = JSON.parse(readFileSync(example, 'utf8'));
+  review.snapshot = meta.snapshot.id;
+  writeFileSync(join(request, '..', 'review.json'), JSON.stringify(review));
+  const { file } = h.run('finish', session);
+  for (const path of [file, request]) assert.doesNotMatch(readFileSync(path, 'utf8'), /beyondPatch/);
+});
+
+test('a pinned PR archive finds a distant caller outside the small sampling budget', t => {
+  const h = harness();
+  t.after(h.dispose);
+  h.behavior('archive');
+  const files = Object.fromEntries(
+    Array.from({ length: 32 }, (_, i) => [
+      'gallery-abcdef/src/' + i + '.ts',
+      strToU8(i === 31 ? 'const remote = gallery(read);' : 'export {};'),
+    ])
+  );
+  files['gallery-abcdef/ignored.ts'] = strToU8('gallery(outsideTree);');
+  writeFileSync(join(h.cwd, 'pr.zip'), zipSync(files));
+  const { request } = h.run('prepare', '--pr', 'team/gallery#29', '--callers');
+  const { snapshot } = JSON.parse(readFileSync(join(request, '..', 'capture.json'), 'utf8'));
+  assert.equal(h.events().at(-1).args.at(-1), 'repos/fork/gallery/zipball/' + 'a'.repeat(40));
+  assert.match(snapshot.impact.scope, /32 of 32/);
+  const calls = snapshot.impact.symbols
+    .find(s => s.name === 'gallery')
+    .references.filter(r => r.kind === 'Caller');
+  assert.deepEqual(
+    calls.map(r => r.path),
+    ['src/31.ts']
+  );
+});
+
 test('the CLI contacts only the selected generator, protects portable output and rejects a self-wait', t => {
   const h = harness();
   t.after(h.dispose);
@@ -98,6 +262,7 @@ test('the CLI contacts only the selected generator, protects portable output and
   }
   h.env.T3CODE_THREAD_ID = reviewer;
   assert.throws(() => h.run('export', selected.session), /belongs to another T3 thread/);
+  assert.throws(() => h.run('preview', selected.session), /belongs to another T3 thread/);
   const path = join(h.cwd, 'do-not-overwrite.html');
   writeFileSync(path, 'private');
   assert.throws(() => run('--out', path), /EEXIST/);
@@ -207,6 +372,8 @@ test('the loopback gateway accepts only same-origin, anchored, idempotent commen
     });
   assert.equal((await fetch(origin + '/data')).status, 404);
   assert.equal((await post(question, 'https://example.invalid')).status, 403);
+  // Both loopback hostnames work in T3, but their origins are distinct.
+  assert.equal((await post(question, origin.replace('127.0.0.1', 'localhost'))).status, 403);
   assert.equal((await post({ ...question, thread: 'different' })).status, 400);
   assert.equal((await post({ ...question, range: { ...question.range, end: 410 } })).status, 400);
   assert.equal(h.events().filter(e => e.args[1] === 'send').length, 0);
@@ -258,5 +425,76 @@ test('the loopback gateway accepts only same-origin, anchored, idempotent commen
       },
       { timeout: 5000 }
     );
+  }
+});
+
+test('a review reserves one turn, validates the entire batch and never guesses or retries missing replies', async t => {
+  const h = harness();
+  t.after(h.dispose);
+  const { session } = h.finish(true);
+  const { url, close } = await h.serve(session);
+  t.after(close);
+  const comments = [
+    { kind: 'Question', range: { file: 'f2', start: 8, end: 9 }, question: 'What if four?' },
+    { kind: 'Write test', range: { file: 'f4', start: 18, end: 18 }, question: 'Assert next is null.' },
+  ];
+  const batch = { id: 'd'.repeat(32), comments };
+  const post = input =>
+    fetch(url + 'batch', {
+      method: 'POST',
+      headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+  const state = async () => (await (await fetch(url + 'state')).json()).messages;
+  assert.equal((await post({ ...batch, thread: 'another' })).status, 400);
+  assert.equal(
+    (
+      await post({
+        ...batch,
+        comments: [...comments, { ...comments[0], range: { file: 'f1', start: 100, end: 101 } }],
+      })
+    ).status,
+    400
+  );
+  assert.deepEqual(await state(), []);
+  const [a, b] = await Promise.all([post(batch), post(batch)]);
+  const entries = await a.json();
+  assert.deepEqual(
+    (await b.json()).map(m => m.id),
+    entries.map(m => m.id)
+  );
+  await t.waitFor(
+    async () => {
+      const messages = await state();
+      assert.match(messages.find(m => m.id === entries[0].id).answer ?? '', /src\/page.ts.*Question/);
+      assert.match(messages.find(m => m.id === entries[1].id).answer ?? '', /test\/gallery.test.ts.*Write test/);
+    },
+    { timeout: 5000 }
+  );
+  const sent = h.events().filter(e => e.args[1] === 'send');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].args[2], 'origin');
+  assert.match(sent[0].input, /Write test add only/);
+  assert.match(sent[0].input, /window.length >= size/);
+  assert.match(sent[0].input, /confirmed checkout/);
+  assert.equal((await post({ ...batch, comments: [comments[0]] })).status, 400);
+  const discussion = [comments[0], { ...comments[1], kind: 'Suggestion' }];
+  for (const [i, behavior] of ['missing-reply', 'duplicate-reply', 'blank-reply'].entries()) {
+    h.behavior(behavior);
+    const invalid = { id: String(i).repeat(32), comments: discussion };
+    const ids = (await (await post(invalid)).json()).map(m => m.id);
+    await t.waitFor(
+      async () => {
+        const errors = (await state()).filter(
+          m => ids.includes(m.id) && m.error?.includes('one answer per comment')
+        );
+        assert.equal(errors.length, 2);
+      },
+      { timeout: 5000 }
+    );
+    await post(invalid);
+    const turns = h.events().filter(e => e.args[1] === 'send');
+    assert.equal(turns.length, 1);
+    assert.match(turns[0].input, /Do not run commands, call tools or change files/);
   }
 });

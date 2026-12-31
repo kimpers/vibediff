@@ -4,12 +4,14 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
+import { patchImpact } from './impact.ts';
 import type { ReviewSession, Report, State, ReaderData, Exchange } from './session.ts';
 
 function page(report?: Report, embedded = false) {
   // A portable Story contains no session key, origin, conversation or network
   // transport. Source, filenames and model prose can all contain HTML.
   const template = readFileSync(new URL('story.html', import.meta.url), 'utf8');
+  if (report?.impact?.extended) report = { ...report, impact: patchImpact(report.files) };
   const boot = JSON.stringify(report ? { report } : { web: true }).replaceAll('<', '\\u003c');
   return template
     .replace('<!--BOOT-->', () => boot)
@@ -49,6 +51,7 @@ export type Reader = {
   data(): ReaderData | Promise<ReaderData>;
   state(): State | Promise<State>;
   comment(input: unknown, signal?: AbortSignal): Exchange | Promise<Exchange>;
+  batch(input: unknown, signal?: AbortSignal): Exchange[] | Promise<Exchange[]>;
   saveProgress(input: unknown): void | Promise<void>;
 };
 export async function serve(session: Reader, port = 0) {
@@ -56,7 +59,6 @@ export async function serve(session: Reader, port = 0) {
   const root = '/' + randomBytes(24).toString('hex') + '/';
   const html = page();
   const closing = new AbortController();
-  let host: string;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -67,7 +69,12 @@ export async function serve(session: Reader, port = 0) {
       res.statusCode = status;
       res.end(JSON.stringify(value));
     };
-    if (req.headers.host !== host || !req.url?.startsWith(root)) return json({ error: 'Not found.' }, 404);
+    // T3 resolves an environment port to localhost. Both loopback spellings
+    // must use this listener's port, and a write must match the actual origin.
+    const host = req.headers.host;
+    const port = req.socket.localPort;
+    if ((host !== '127.0.0.1:' + port && host !== 'localhost:' + port) || !req.url?.startsWith(root))
+      return json({ error: 'Not found.' }, 404);
     const route = req.url.slice(root.length);
     try {
       if (req.method === 'GET') {
@@ -83,6 +90,7 @@ export async function serve(session: Reader, port = 0) {
           return json({ error: 'Use the original Story tab.' }, 403);
         }
         if (route === 'comment') return json(await session.comment(await body(req), closing.signal));
+        if (route === 'batch') return json(await session.batch(await body(req), closing.signal));
         if (route === 'progress') {
           await session.saveProgress(await body(req));
           return json({ saved: true });
@@ -104,6 +112,5 @@ export async function serve(session: Reader, port = 0) {
   await once(server, 'listening');
   const address = server.address();
   if (typeof address !== 'object' || !address) throw new Error('Could not open the review listener.');
-  host = '127.0.0.1:' + address.port;
-  return { server, url: 'http://' + host + root };
+  return { server, url: 'http://127.0.0.1:' + address.port + root };
 }

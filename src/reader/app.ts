@@ -1,5 +1,6 @@
 import { App } from '@modelcontextprotocol/ext-apps';
 import { display, failure } from './bridge';
+import type { Exchange } from '../engine/session';
 
 declare const __VERSION__: string;
 const app = new App(
@@ -34,6 +35,7 @@ async function load(session: string) {
     display(await call('vibediff_load'), {
       mode: 't3',
       comment: comment => call('vibediff_comment', { comment }),
+      batch: async batch => (await call<{ messages: Exchange[] }>('vibediff_batch', { batch })).messages,
       state: () => call('vibediff_state'),
       save: progress => call('vibediff_save', { progress }),
       open: async url => {

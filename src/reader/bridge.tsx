@@ -1,11 +1,12 @@
 import { render } from 'preact';
-import type { Exchange, Progress, Question, ReaderData, State } from '../engine/session';
+import type { Batch, Exchange, Progress, Question, ReaderData, State } from '../engine/session';
 import { Story } from './Story';
 
 export type Bridge = {
   mode: 'file' | 'browser' | 't3';
   volatile?: boolean;
   comment: (q: Question) => Promise<Exchange>;
+  batch: (review: Batch) => Promise<Exchange[]>;
   save: (p: Progress) => Promise<void>;
   state: () => Promise<State>;
   expand?: () => Promise<void>;

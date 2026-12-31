@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  GitFork,
   MessageCircle,
   MessagesSquare,
   Notebook,
@@ -23,8 +24,10 @@ import 'prismjs/components/prism-json.js';
 import 'prismjs/components/prism-bash.js';
 import 'prismjs/components/prism-sql.js';
 import 'prismjs/components/prism-yaml.js';
-import type { Exchange, Question, Report } from '../engine/session';
-import { label, type Range } from '../selection';
+import type { Draft, Exchange, Question, Report } from '../engine/session';
+import { CommentKind, messageId } from './Batch';
+import type { SymbolMatch } from './Changes';
+import { commentRules, label, type Range } from '../selection';
 import { Patch } from '../Patch';
 
 type File = Report['files'][number];
@@ -83,10 +86,6 @@ function tokenText(token: Prism.TokenStream): string {
   return Array.isArray(token) ? token.map(tokenText).join('') : tokenText(token.content);
 }
 
-function id() {
-  return [...crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2, '0')).join('');
-}
-
 type Compose = {
   file: File;
   thread?: string;
@@ -96,10 +95,12 @@ type Compose = {
   close: () => void;
   draft?: string;
   change?: (text: string) => void;
+  stage?: (draft: Draft, open: boolean) => void;
 };
 
-function Composer({ file, thread, range, root, send, close, draft, change }: Compose) {
+function Composer({ file, thread, range, root, send, close, draft, change, stage }: Compose) {
   const [text, edit] = useState(draft ?? '');
+  const [kind, classify] = useState<Draft['kind']>('Question');
   const [error, fail] = useState('');
   const [busy, waiting] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -108,13 +109,14 @@ function Composer({ file, thread, range, root, send, close, draft, change }: Com
     input.current!.focus({ preventScroll: true });
     input.current!.closest('.composer')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [range.end]);
-  async function submit() {
+  async function submit(queue = false) {
     if (busy || !text.trim()) return;
     waiting(true);
     fail('');
-    message.current ??= id();
+    message.current ??= messageId();
     try {
-      await send({ id: message.current, root, question: text.trim(), range });
+      if (stage && (queue || kind !== 'Question')) stage({ kind, question: text.trim(), range }, !queue);
+      else await send({ id: message.current, root, question: text.trim(), range });
       close();
     } catch (err) {
       fail(err instanceof Error ? err.message : 'Request failed. Check the discussion before retrying.');
@@ -127,6 +129,7 @@ function Composer({ file, thread, range, root, send, close, draft, change }: Com
       <div class="compose-top">
         <MessageCircle size={15} />
         <strong>{label(file.rows, range)}</strong>
+        {stage && <CommentKind kind={kind} set={classify} disabled={busy} />}
         <button class="icon-btn" aria-label="Cancel comment" onClick={close} disabled={busy}>
           <X />
         </button>
@@ -151,7 +154,7 @@ function Composer({ file, thread, range, root, send, close, draft, change }: Com
         ref={input}
         rows={3}
         value={text}
-        maxLength={8000}
+        maxLength={commentRules.maxLength}
         disabled={busy}
         aria-label={root ? 'Reply' : 'Line comment'}
         placeholder={thread ? (root ? 'Ask a follow-up…' : 'Ask why this changed…') : 'Add a review note…'}
@@ -178,8 +181,21 @@ function Composer({ file, thread, range, root, send, close, draft, change }: Com
         <button class="plain-btn" onClick={close} disabled={busy}>
           Cancel
         </button>
-        <button class="primary" disabled={busy || !text.trim()} onClick={submit}>
-          {busy ? 'Saving…' : thread ? (root ? 'Send reply' : 'Send to T3') : 'Save note'}
+        {stage && (
+          <button class="secondary" disabled={busy || !text.trim()} onClick={() => submit(true)}>
+            Add to review
+          </button>
+        )}
+        <button class="primary" disabled={busy || !text.trim()} onClick={() => submit()}>
+          {busy
+            ? 'Saving…'
+            : kind !== 'Question'
+              ? 'Review now'
+              : thread
+                ? root
+                  ? 'Send reply'
+                  : 'Send to T3'
+                : 'Save note'}
           <ArrowUp />
         </button>
       </div>
@@ -226,7 +242,7 @@ function Conversation({ topic, thread, file, send, resolved, resolve, target }: 
               <div class="comment">
                 <b class="avatar">Y</b>
                 <div>
-                  <strong>You</strong>
+                  <strong>You{m.kind ? ' · ' + m.kind : ''}</strong>
                   <p>{m.question}</p>
                 </div>
               </div>
@@ -272,6 +288,12 @@ type DiffProps = {
   resolve: (id: string) => void;
   send: Compose['send'];
   finding: (f: File['findings'][number]) => void;
+  stage: NonNullable<Compose['stage']>;
+  drafts?: Draft[];
+  editDrafts: () => void;
+  symbols?: SymbolMatch[];
+  inspect: (symbol: SymbolMatch) => void;
+  revised?: number[];
 };
 
 // Opening a dialog or checking off another chapter must not recreate every
@@ -286,10 +308,26 @@ export const DiscussionDiff = memo(function DiscussionDiff({
   resolve,
   send,
   finding,
+  stage,
+  drafts = [],
+  editDrafts,
+  symbols,
+  inspect,
+  revised,
 }: DiffProps) {
   const text = useRef('');
   const [draft, set] = useState<{ range: Range; text: string }>();
   const code = useMemo(() => syntax(file.path), [file]);
+  const newRows = useMemo(() => revised && new Set(revised), [revised]);
+  const locations = useMemo(() => {
+    const map = new Map<number, SymbolMatch>();
+    for (const symbol of symbols ?? []) {
+      const declaration = file.rows.findIndex(r => r[symbol.side] === symbol.definition.line);
+      const index = declaration < 0 ? file.rows.findIndex(r => r[symbol.side] === symbol.line) : declaration;
+      map.set(index, symbol);
+    }
+    return map;
+  }, [symbols, file]);
   const risks = useMemo(() => {
     const index = new Map<number, File['findings']>();
     for (const note of file.findings) {
@@ -310,29 +348,58 @@ export const DiscussionDiff = memo(function DiscussionDiff({
     <Patch
       item={file}
       defer={defer}
-      notes={topics.length}
+      notes={topics.length + drafts.length}
       current={draft}
       target={target}
       code={code}
+      revised={newRows}
+      decoration={(index, side) => {
+        const symbol = locations.get(index);
+        if (!symbol || (side && symbol.side !== side)) return null;
+        return (
+          <button
+            class="line-symbol"
+            aria-label={'Explore ' + symbol.name + ' from diff'}
+            title={'Explore callers of ' + symbol.name}
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => {
+              e.stopPropagation();
+              inspect(symbol);
+            }}
+          >
+            <GitFork size={13} />
+          </button>
+        );
+      }}
       draft={(_, range) => {
         if (!range) text.current = '';
         set(range ? { range, text: text.current } : undefined);
       }}
       risks={index => risks.get(index)?.map(hit => ({ label: hit.title, open: () => finding(hit) }))}
-      attachment={end =>
-        topics
-          .filter(t => t.range.end === end)
-          .map(topic => (
-            <Conversation
-              key={topic.root}
-              {...{ file, thread, topic, target, resolve, send }}
-              resolved={resolved.includes(topic.root)}
-            />
-          ))
-      }
+      attachment={end => (
+        <>
+          {drafts
+            .filter(d => d.range.end === end)
+            .map((d, i) => (
+              <button key={i} class="queued" onClick={editDrafts}>
+                <span>Draft · {d.kind}</span>
+                <span>{d.question}</span>
+              </button>
+            ))}
+          {topics
+            .filter(t => t.range.end === end)
+            .map(topic => (
+              <Conversation
+                key={topic.root}
+                {...{ file, thread, topic, target, resolve, send }}
+                resolved={resolved.includes(topic.root)}
+              />
+            ))}
+        </>
+      )}
       composer={(range, close) => (
         <Composer
-          {...{ file, thread, range, close, send }}
+          {...{ file, thread, range, close, send, stage }}
           draft={text.current}
           change={value => {
             text.current = value;

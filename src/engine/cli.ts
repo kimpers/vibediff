@@ -1,13 +1,12 @@
 import { parseArgs } from 'node:util';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { spawn } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { z } from 'zod';
-import { capture } from './snapshot.ts';
 import { ReviewSession } from './session.ts';
 import { generate } from './reviewer.ts';
-import { publish, serve } from './publication.ts';
+import { serve } from './publication.ts';
 
 declare const __VERSION__: string;
 const version = __VERSION__;
@@ -16,6 +15,9 @@ const usage = `VibeDiff ${version} · Story code reviews
 In T3, ask $vibediff to review your changes or a GitHub PR.
   vibediff prepare [source] [--connect]   Capture a patch for the current agent
   vibediff finish SESSION                 Validate the filled review.json and publish
+  vibediff verify SESSION --scenario N -- PROGRAM [ARGS...]
+                                         Run a trusted local probe for both sides
+  vibediff preview SESSION --json         Start a private reader for T3's browser pane
   vibediff export SESSION [--embedded]    Portable copy of a finished Story
   vibediff mcp                            Native T3 Story app over stdio
 
@@ -31,16 +33,19 @@ Sources (local tracked changes against HEAD by default)
   -- PATH ...                  Repository-relative paths for local Git
   --pr URL|OWNER/REPO#N|N      GitHub pull request, read via gh
   --patch FILE|-               Unified patch from disk or stdin
+  --callers                    Include candidate callers beyond the patch in the private reader
+  --since SESSION              Review another pass, reusing the previous source by default
 
 Reviewers (local source inventory by default)
   --model NAME                 Opt in to a Codex CLI review
   --review-thread ID           Opt in to a different T3 thread for generation
   --connect                    Pin line questions to T3CODE_THREAD_ID at launch
   --analysis FILE              Use a completed JSON file with finish
+  --goal TEXT                  Requirement to check against the patch (repeatable)
 
 Output
   --out FILE                   Write a new, standalone HTML file without discussions
-  --open                       Open in the default browser
+  --open                       Open in the default browser (private listener with --callers)
   --no-serve                   Publish a connected review for the native T3 app
   --port N                     Loopback browser listener port (default random)
   --ssh HOST                   Read a remote session over SSH with serve
@@ -71,6 +76,30 @@ async function open(url: string) {
   }
 }
 
+// The reader must outlive the turn that opens the pane. Return its private
+// target over IPC only after it is listening, without leaving a URL in a log.
+const previewChild = process.env.VIBEDIFF_PREVIEW_CHILD === '1' && process.send?.bind(process);
+async function launchPreview(session: string, json?: boolean) {
+  const child = fork(new URL(import.meta.url), ['preview', session], {
+    detached: true,
+    stdio: 'ignore',
+    execArgv: [],
+    env: { ...process.env, VIBEDIFF_PREVIEW_CHILD: '1' },
+  });
+  try {
+    const reply = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      child.once('message', message => resolve(message as Record<string, unknown>));
+      child.once('error', reject);
+      child.once('exit', () => reject(new Error('The Story reader exited before it was ready.')));
+    });
+    if (reply.error) throw new Error(String(reply.error));
+    output(reply, json);
+  } finally {
+    if (child.connected) child.disconnect();
+    child.unref();
+  }
+}
+
 async function main() {
   const string = { type: 'string' } as const;
   const bool = { type: 'boolean' } as const;
@@ -83,6 +112,8 @@ async function main() {
     tokens: true,
     options: {
       repo: string,
+      callers: bool,
+      since: string,
       staged: bool,
       untracked: bool,
       base: string,
@@ -93,6 +124,8 @@ async function main() {
       'review-thread': string,
       connect: bool,
       analysis: string,
+      goal: { ...string, multiple: true },
+      scenario: string,
       out: string,
       port: string,
       ssh: string,
@@ -113,48 +146,71 @@ async function main() {
   const paths = dash ? process.argv.slice(3 + dash.index) : [];
   const args = positionals.slice(0, positionals.length - paths.length);
   const command = args[0] ?? 'review';
-  if (!['prepare', 'finish', 'review', 'serve', 'export', 'mcp'].includes(command))
-    throw new Error('Unknown command. See vibediff --help.');
-  const resume = ['finish', 'serve', 'export'].includes(command);
+  const source = [
+    'repo',
+    'staged',
+    'untracked',
+    'base',
+    'head',
+    'pr',
+    'patch',
+    'connect',
+    'json',
+    'goal',
+    'callers',
+    'since',
+  ];
+  const dest = ['open', 'out', 'json', 'embedded'];
+  const options: Record<string, string[]> = {
+    prepare: source,
+    review: [...source, ...dest, 'model', 'review-thread', 'port', 'no-serve'],
+    serve: ['open', 'json', 'port', 'ssh'],
+    preview: ['json'],
+    finish: [...dest, 'analysis'],
+    verify: ['scenario', 'json'],
+    export: dest,
+    mcp: [],
+  };
+  if (!Object.hasOwn(options, command)) throw new Error('Unknown command. See vibediff --help.');
+  const resume = ['finish', 'serve', 'preview', 'export', 'verify'].includes(command);
   if (resume ? args.length !== 2 : args.length > 1)
     throw new Error(resume ? 'Expected a single session ID.' : 'Use -- before repository paths.');
-  const source = ['repo', 'staged', 'untracked', 'base', 'head', 'pr', 'patch', 'connect', 'json'];
-  const dest = ['open', 'out', 'json', 'embedded'];
-  const allowed =
-    command === 'prepare'
-      ? source
-      : command === 'review'
-        ? [...source, ...dest, 'model', 'review-thread', 'port', 'no-serve']
-        : command === 'serve'
-          ? ['open', 'json', 'port', 'ssh']
-          : command === 'finish'
-            ? [...dest, 'analysis']
-            : command === 'export'
-              ? dest
-              : [];
-  const bad = Object.keys(v).find(key => !allowed.includes(key));
-  if (bad || (paths.length && (resume || command === 'mcp')))
+  const bad = Object.keys(v).find(key => !options[command].includes(key));
+  if (bad || (paths.length && ((resume && command !== 'verify') || command === 'mcp')))
     throw new Error((bad ? '--' + bad : 'Paths') + ' cannot be used with ' + command + '.');
   if (command === 'mcp') return (await import('./t3app.ts')).startApp(version);
+  if (command === 'preview' && !previewChild) return launchPreview(args[1], v.json);
   if (v.model && v['review-thread']) throw new Error('Choose one review generator.');
   if (v['no-serve'] && (v.port || v.open))
     throw new Error('--no-serve cannot be combined with --port or --open.');
-  if (command === 'review' && v.port && !v.connect)
-    throw new Error('--port requires serve or a connected review.');
   const port = v.port ? z.coerce.number().int().min(0).max(65535).parse(v.port) : 0;
 
   async function listener(id: string, info: Record<string, unknown> = {}) {
     const remote = v.ssh ? await (await import('./t3app.ts')).overSsh(v.ssh, id, version) : undefined;
     try {
       const { url, server } = await serve(remote?.reader ?? new ReviewSession(id), port);
-      output({ session: id, ...info, url }, v.json);
-      if (!v.json) console.error('Keep this window open. Press Ctrl+C to stop sharing with this browser.');
       const stop = () => {
         server.close();
         server.closeAllConnections();
       };
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);
+      if (command === 'preview' && previewChild) {
+        const { port, pathname } = new URL(url);
+        const idle = setTimeout(stop, 2 * 60 * 60_000);
+        server.on('request', req => {
+          if (req.url?.startsWith(pathname)) idle.refresh();
+        });
+        server.once('close', () => clearTimeout(idle));
+        previewChild({
+          session: id,
+          pid: process.pid,
+          target: { kind: 'environment-port', port: Number(port), path: pathname },
+        });
+      } else {
+        output({ session: id, ...info, url }, v.json);
+        if (!v.json) console.error('Keep this window open. Press Ctrl+C to stop sharing with this browser.');
+      }
       if (v.open) await open(url);
       await once(server, 'close');
     } finally {
@@ -162,35 +218,45 @@ async function main() {
     }
   }
 
-  if (command === 'serve') return listener(args[1]);
+  if (command === 'serve' || command === 'preview') return listener(args[1]);
+  if (command === 'verify') {
+    const session = new ReviewSession(args[1]);
+    const number = z.coerce.number().int().positive().parse(v.scenario);
+    const { report, file } = await session.verify(number, paths);
+    output({ file, scenario: number, ...report.scenarios[number - 1].observation }, v.json);
+    return;
+  }
   if (command === 'export') {
     const session = new ReviewSession(args[1]);
-    const file = publish(session, session.data().report, v.out, v.embedded);
+    const { file } = await session.export(v);
     output({ file }, v.json);
     if (v.open) await open(pathToFileURL(file).href);
     return;
   }
-  async function publishReview(session: ReviewSession, generator: string, analysis?: string) {
-    let report;
+  async function publishReview(session: ReviewSession, generator: string, analysis?: string, connected = false) {
+    let result;
     try {
-      report = session.finish(generator, analysis);
+      result = await session.finish(generator, analysis, v);
     } catch (error) {
       if (command === 'review' && analysis) {
         console.error('Review saved at ' + analysis + '. Correct it and run vibediff finish ' + session.id);
       }
       throw error;
     }
-    const file = publish(session, report, v.out, v.embedded);
+    const { file, report } = result;
     const info = {
       file,
       generator,
       files: report.files.length,
       tests: report.files.reduce((n, f) => n + f.tests.length, 0),
       findings: report.findings.length,
+      scenarios: report.scenarios.length,
       warnings: report.warnings,
     };
-    if (command === 'review' && v.connect && !v['no-serve']) return listener(session.id, info);
-    output({ session: session.id, ...info }, v.json);
+    if (command === 'review' && !v['no-serve'] && (connected || v.port || (v.open && report.impact?.extended)))
+      return listener(session.id, info);
+    const reader = report.impact?.extended ? 'vibediff serve ' + session.id + ' --open' : undefined;
+    output({ session: session.id, ...info, reader }, v.json);
     if (v.open) await open(pathToFileURL(file).href);
   }
   if (command === 'finish') {
@@ -202,22 +268,33 @@ async function main() {
       analysis
     );
   }
-  const snapshot = await capture({
-    cwd: resolve(v.repo ?? '.'),
-    staged: v.staged,
-    untracked: v.untracked,
-    base: v.base,
-    head: v.head,
-    pr: v.pr,
-    patch: v.patch,
-    paths,
+  const inherit =
+    v.since && !(v.repo || v.staged || v.untracked || v.base || v.head || v.pr || v.patch || paths.length);
+  const scope = inherit
+    ? undefined
+    : {
+        cwd: resolve(v.repo ?? '.'),
+        staged: v.staged,
+        untracked: v.untracked,
+        base: v.base,
+        head: v.head,
+        pr: v.pr,
+        patch: v.patch,
+        paths,
+      };
+  const goals = v.goal && [...new Set(z.array(z.string().trim().min(1)).parse(v.goal))];
+  const { session, snapshot, connected } = await ReviewSession.create({
+    source: scope,
+    connect: v.connect,
+    since: v.since,
+    goals,
+    callers: v.callers,
   });
-  const session = await ReviewSession.create(snapshot, !!v.connect);
   if (command === 'prepare') return output(session.prepare(), v.json);
   const generated =
     v.model || v['review-thread'] ? await generate(snapshot, v.model, v['review-thread']) : undefined;
   const draft = generated && session.prepare(generated.review);
-  return publishReview(session, generated?.generator ?? 'Source inventory', draft?.analysis);
+  return publishReview(session, generated?.generator ?? 'Source inventory', draft?.analysis, connected);
 }
 
 main().catch(error => {
@@ -228,6 +305,7 @@ main().catch(error => {
           .map(issue => issue.path.join('.') + ' ' + issue.message)
           .join('\n')
       : error.message;
-  console.error('VibeDiff · ' + message);
+  if (previewChild) previewChild({ error: message });
+  else console.error('VibeDiff · ' + message);
   process.exitCode = 1;
 });

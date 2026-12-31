@@ -6,6 +6,15 @@ export type Range<Id extends string = string> = {
 };
 type Row = { old: number | null; new: number | null; text: string };
 
+// Keep the selection composer and the harness in agreement about which
+// review actions request edits, including on a remote checkout.
+export const commentRules = {
+  kinds: ['Question', 'Suggestion', 'Request change', 'Write test'] as const,
+  maxLength: 8000,
+  batchSize: 30,
+  requestsEdits: ({ kind }: { kind: string }) => kind === 'Request change' || kind === 'Write test',
+};
+
 export function selectionRows<R extends Row>(rows: R[], { start, end, side }: Range) {
   return rows.slice(start, end + 1).filter(row => !side || row[side] !== null);
 }

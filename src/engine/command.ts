@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 type Options = {
   cwd: string;
+  locale?: string;
   input?: string;
   timeout?: number;
   accept?: number[];
@@ -35,6 +36,10 @@ export function decode(bytes: Uint8Array) {
 // Keep private prompts on stdin. A failed provider must never echo the command,
 // the prompt, or unbounded child output into an artifact or a browser error.
 export function run(program: string, args: string[], options: Options): Promise<string> {
+  return runBytes(program, args, options).then(decode);
+}
+
+export function runBytes(program: string, args: string[], options: Options): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const processHandle = execFile(
       program,
@@ -49,6 +54,7 @@ export function run(program: string, args: string[], options: Options): Promise<
         windowsHide: true,
         env: {
           ...process.env,
+          ...(options.locale && { LC_ALL: options.locale }),
           GIT_OPTIONAL_LOCKS: '0',
           GIT_TERMINAL_PROMPT: '0',
           GH_PROMPT_DISABLED: '1',
@@ -57,11 +63,7 @@ export function run(program: string, args: string[], options: Options): Promise<
       },
       (error, stdout, stderr) => {
         if (!error || (typeof error.code === 'number' && options.accept?.includes(error.code))) {
-          try {
-            resolve(decode(stdout));
-          } catch (err) {
-            reject(err);
-          }
+          resolve(stdout);
           return;
         }
         const detail =

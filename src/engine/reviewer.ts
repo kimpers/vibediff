@@ -97,6 +97,27 @@ export async function ask(origin: Origin, prompt: string, signal?: AbortSignal):
   return result.reply.trim();
 }
 
+const replies = z.strictObject({
+  replies: z.array(z.strictObject({ id: z.string(), answer: z.string() })),
+});
+
+export async function askReview(origin: Origin, prompt: string, ids: string[], signal?: AbortSignal) {
+  const dir = await mkdtemp(join(tmpdir(), 'vibediff-replies-'));
+  try {
+    const path = join(dir, 'replies.json');
+    await writeFile(path, JSON.stringify(z.toJSONSchema(replies, { target: 'draft-7' })));
+    const response = await send(origin, prompt, path, signal);
+    const result = replies.safeParse(response.output);
+    const answers = new Map(result.data?.replies.map(r => [r.id, r.answer.trim()]));
+    // Never guess which line an out-of-order, missing or extra answer belongs to.
+    if (result.data?.replies.length !== ids.length || ids.some(id => !answers.get(id)))
+      throw new Error('T3 did not return one answer per comment. Check the original thread before resending.');
+    return answers;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function generate(s: Snapshot, model?: string, reviewThread?: string) {
   if (reviewThread && reviewThread === process.env.T3CODE_THREAD_ID) {
     throw new Error(

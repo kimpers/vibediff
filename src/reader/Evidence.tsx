@@ -8,10 +8,11 @@ import {
   Copy,
   FlaskConical,
   Network,
+  PencilLine,
   Search,
   Workflow,
 } from 'lucide-preact';
-import type { Report } from '../engine/session';
+import type { Draft, Report } from '../engine/session';
 import type { Target } from './Discussions';
 
 type Find = Report['findings'][number];
@@ -241,16 +242,55 @@ export function TestSearch({
   );
 }
 
+export function TestRequest({
+  item,
+  range,
+  request,
+}: {
+  item: Find | Report['scenarios'][number];
+  range: Draft['range'];
+  request: (draft: Draft) => void;
+}) {
+  function compose() {
+    // Leave room for the expected assertion even with two 16 KiB probe results.
+    const clip = (value: string, limit: number) =>
+      value.length <= limit ? value : value.slice(0, limit / 2) + ' … [excerpt] … ' + value.slice(-limit / 2);
+    const lines = ['Write a regression test for “' + clip(item.title, 300) + '”.'];
+    if ('input' in item) {
+      const outputs = item.observation ?? item;
+      const source = item.observation ? 'Observed' : 'Predicted';
+      lines.push(
+        'Input — ' + clip(item.input, 1200),
+        source + ' before — ' + clip(outputs.before, 1200),
+        source + ' after — ' + clip(outputs.after, 1200)
+      );
+    }
+    lines.push(
+      clip(item.missingTest, 3600),
+      'Run the test and report what it proves. Leave production code unchanged.'
+    );
+    request({ kind: 'Write test', question: lines.join('\n'), range });
+  }
+  return (
+    <button class="plain-btn" onClick={compose}>
+      <PencilLine />
+      Write regression test
+    </button>
+  );
+}
+
 export function Finding({
   report,
   note,
   jump,
   connected,
+  request,
 }: {
   report: Report;
   note: Find;
   jump: Jump;
   connected: boolean;
+  request: (draft: Draft) => void;
 }) {
   const file = report.files.find(f => f.id === note.file)!;
   const row = file.rows.findIndex(r => r[note.side] === note.line);
@@ -274,6 +314,7 @@ export function Finding({
         <>
           <h3>Missing test</h3>
           <p>{note.missingTest}</p>
+          <TestRequest item={note} {...{ range, request }} />
         </>
       )}
       <h3>Suggested change</h3>

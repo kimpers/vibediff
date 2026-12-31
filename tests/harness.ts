@@ -51,7 +51,15 @@ if (event.name==='t3') {
       setTimeout(() => print({threadId,status:'completed',reply:'late reply'}), 3000);
       return;
     }
-    if (args.includes('--output-schema')) print({threadId,status:'completed',output:sample});
+    if (event.schema?.properties.replies) {
+      const { comments } = JSON.parse(input.split('\\n\\n').at(-1));
+      const replies = comments.map(c=>({id:c.id,answer:'Response for '+c.file+' '+c.selection+' · '+c.kind})).reverse();
+      if (behavior==='missing-reply') replies.pop();
+      if (behavior==='duplicate-reply') replies[0].id = replies[1].id;
+      if (behavior==='blank-reply') replies[0].answer = '  ';
+      print({threadId,status:'completed',output:{replies}});
+    }
+    else if (args.includes('--output-schema')) print({threadId,status:'completed',output:sample});
     else {
       const data = JSON.parse(input.split('\\n\\n').at(-1));
       print({threadId,status:'completed',reply:data.prior.length?'Yes, assert next is null.':'A third item proves another page exists.'});
@@ -65,6 +73,16 @@ if (event.name==='t3') {
   if (args[0]!=='api' || args[1]!=='--method' || args[2]!=='GET') process.exit(4);
   const count=fs.readFileSync(env.LOG,'utf8').trim().split('\\n').length;
   if (args.includes('Accept: application/vnd.github.diff')) process.stdout.write(fs.readFileSync(env.PATCH));
+  else if (behavior==='archive' && args.at(-1).includes('/git/trees/')) {
+    print({tree:Array.from({length:32}, (_,i)=>({path:'src/'+i+'.ts',mode:'100644',type:'blob',sha:'c'.repeat(40),size:52}))});
+  }
+  else if (behavior==='archive' && args.at(-1).includes('/zipball/')) process.stdout.write(fs.readFileSync(env.HOME+'/pr.zip'));
+  else if (behavior==='callers' && args.at(-1).includes('/git/trees/')) {
+    print({tree:[{path:'client.ts',mode:'100644',type:'blob',sha:'c'.repeat(40),size:52}]});
+  }
+  else if (behavior==='callers' && args.at(-1).includes('/git/blobs/')) {
+    process.stdout.write('const beyondPatch = gallery(read, 42);');
+  }
   else if (args.includes('Accept: application/vnd.github.raw+json')) {
     if (behavior!=='assertion') process.exit(5);
     process.stdout.write(fs.readFileSync(env.HOME+'/head'));
@@ -72,14 +90,14 @@ if (event.name==='t3') {
   else if (behavior==='assertion') print({title:'Update assertion',changed_files:1,additions:1,deletions:1,
     head:{sha:'a'.repeat(40),repo:{full_name:'fork/gallery'}},base:{sha:'b'.repeat(40)}});
   else print({title:'Bound the read',changed_files:behavior==='short'?5:4,additions:31,deletions:6,
-    head:{sha:(behavior==='drift'&&count===3?'d':'a').repeat(40)},base:{sha:'b'.repeat(40)}});
+    head:{sha:(behavior==='drift'&&count===3?'d':'a').repeat(40),repo:{full_name:'fork/gallery'}},base:{sha:'b'.repeat(40)}});
 }
 `
     );
   }
   function run(...args: string[]) {
     return JSON.parse(
-      execFileSync(process.execPath, [cli, ...args, '--json'], { env, cwd, encoding: 'utf8', stdio: 'pipe' })
+      execFileSync(process.execPath, [cli, '--json', ...args], { env, cwd, encoding: 'utf8', stdio: 'pipe' })
     );
   }
   function finish(connected: boolean) {

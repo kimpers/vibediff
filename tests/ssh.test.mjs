@@ -172,6 +172,21 @@ test(
           .map(e => e.args[2]),
         ['origin']
       );
+      const comments = ['f1', 'f2'].map(file => ({
+        range: { file, start: 1, end: 1 },
+        kind: 'Question',
+        question: 'Explain this decision.',
+      }));
+      const sent = await json('batch', { id: 'c'.repeat(32), comments });
+      await t.waitFor(
+        async () => {
+          const { messages } = await json('state');
+          assert.match(messages.find(m => m.id === sent[0].id).answer ?? '', /src\/gallery.ts/);
+          assert.match(messages.find(m => m.id === sent[1].id).answer ?? '', /src\/page.ts/);
+        },
+        { timeout: 5000 }
+      );
+      assert.equal(remote.events().filter(e => e.args[1] === 'send').length, 2);
       assert.equal(existsSync(local.env.XDG_STATE_HOME), false);
       assert.equal(local.events().length, 0);
     } finally {

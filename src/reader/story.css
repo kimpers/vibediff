@@ -94,3 +94,105 @@
 @media (prefers-color-scheme: dark) {
   #vibediff.embedded .mermaid-view { filter: invert(92%) hue-rotate(180deg) }
 }
+
+/* Anchored evidence and follow-up passes */
+#vibediff .product summary { cursor: pointer; font-weight: 540; color: var(--brand) }
+#vibediff .product .quiet { font-size: 12px; color: var(--quiet) }
+#vibediff .decisions, #vibediff .scenario, #vibediff .last-pass { border: 1px solid var(--stroke); border-radius: 10px; margin-top: 18px; font-size: 13px }
+#vibediff .decision-heading, #vibediff .scenario-header, #vibediff .pass-heading, #vibediff .symbol-links, #vibediff .tags, #vibediff .follow-up > div:first-child { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+#vibediff .decision-heading { width: 100%; padding: 12px 15px; border-radius: inherit }
+#vibediff .decision-heading:hover { background: var(--soft) }
+#vibediff .decision-heading span { font-size: 12px; color: var(--quiet); margin-left: auto }
+#vibediff .decision-heading svg:first-child, #vibediff .scenario-header svg, #vibediff .pass-heading svg { color: var(--brand) }
+#vibediff .intent-rows { border-top: 1px solid var(--hair); padding: 0 16px }
+#vibediff .intent-rows > * { padding: 13px 0 }
+#vibediff .intent-rows > * + *, #vibediff .follow-up { border-top: 1px solid var(--hair) }
+#vibediff .intent-row h3 { margin: 7px 0 4px; font-size: 14px; line-height: 1.45 }
+#vibediff .tags, #vibediff .verdict { font: 560 11.5px/1.5 var(--sans); color: var(--quiet) }
+#vibediff .verdict { padding: 2px 7px; background: var(--soft); border-radius: 5px; display: inline-flex; width: fit-content }
+#vibediff .verdict.measured { color: var(--good); background: color-mix(in srgb, var(--good) 9%, var(--panel)) }
+#vibediff .verdict.attention { color: var(--warn); background: var(--caution) }
+#vibediff .source-links { display: flex; flex-wrap: wrap; gap: 7px 14px; align-items: center; color: var(--quiet); margin-top: 10px; font-size: 12px }
+#vibediff .source-links:empty { display: none }
+#vibediff .source-links button, #vibediff .symbol-links button, #vibediff .snippet button, #vibediff .past-link { gap: 5px; font: 510 11.5px/1.55 var(--mono); color: var(--brand); max-width: 100%; overflow-wrap: anywhere }
+#vibediff .source-links button:hover, #vibediff .snippet button:hover, #vibediff .past-link:hover { text-decoration: underline }
+#vibediff :is(.source-links, .symbol-links, .snippet) button > svg { width: 13px; height: 13px }
+#vibediff .scenario, #vibediff .last-pass { padding: 15px 17px }
+#vibediff .scenario-header h3, #vibediff .pass-heading h3 { font-size: 14px; line-height: 1.45 }
+#vibediff .scenario-header .verdict { margin-left: auto }
+#vibediff .scenario .scenario-input { margin: 6px 0 10px }
+#vibediff .outputs { display: grid; grid-template-columns: 1fr 1fr; border-radius: 7px; background: var(--soft) }
+#vibediff .outputs > div { padding: 10px 12px 12px; min-width: 0 }
+#vibediff .outputs > div + div { border-left: 1px solid var(--stroke) }
+#vibediff .outputs small { display: block; font-weight: 590; margin-bottom: 5px; color: var(--quiet) }
+#vibediff .outputs code { display: block; max-height: 32dvh; overflow: auto; font-size: 12px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere }
+#vibediff .coverage-gap { padding-top: 11px; border-top: 1px solid var(--hair); margin-top: 12px }
+#vibediff .coverage-gap strong { margin-right: 4px; color: var(--warn) }
+#vibediff .coverage-gap button { color: var(--brand); margin: 3px 0 -4px -8px }
+#vibediff .product .probe { font-size: 12px; position: relative; margin-top: 9px }
+#vibediff .product .probe summary { color: var(--quiet) }
+#vibediff .probe > div:not(.outputs) { display: flex; align-items: center; justify-content: space-between; padding: 6px 9px; background: var(--soft); border-radius: 6px }
+#vibediff .probe p, #vibediff .probe .outputs { margin: 6px 0 }
+#vibediff .pass-heading button { margin-left: auto; padding: 5px 9px }
+#vibediff .pass-heading code, #vibediff .follow-up small { color: var(--quiet); font: 470 11px var(--mono) }
+#vibediff .last-pass p { margin-top: 5px }
+#vibediff .last-pass details { margin-top: 6px; font-size: 12px }
+#vibediff .last-pass details code { display: block; padding-top: 5px }
+#vibediff .follow-up { margin: 12px 0; padding-top: 13px }
+#vibediff .past-link { font: 550 12px var(--sans); margin-top: 7px }
+#vibediff .revision:not(.Unchanged) { border-left: 3px solid var(--brand); background: var(--tint); color: var(--brand); padding: 2px 6px; font-weight: 550 }
+#vibediff .line[data-revised] > .gutter { box-shadow: inset 4px 0 var(--brand) }
+#vibediff .earlier-notes { margin-top: 18px }
+#vibediff .earlier-notes p { margin: 6px 0 }
+#vibediff .earlier-notes details { padding: 12px 0; border-top: 1px solid var(--stroke) }
+#vibediff .earlier-notes pre, #vibediff .review-item pre { font-size: 11.5px; line-height: 1.6; background: var(--soft); padding: 9px; margin: 10px 0; white-space: pre-wrap; max-height: 190px; overflow: auto }
+
+/* Candidate references */
+#vibediff .symbol-links { margin: 15px 0 -2px; font-size: 12px; color: var(--quiet) }
+#vibediff .symbol-links button { padding: 3px 7px; border-radius: 5px; background: var(--soft) }
+#vibediff .symbol-links button span { color: var(--quiet) }
+#vibediff .symbol-links button:hover, #vibediff .line-symbol:hover { background: var(--tint) }
+#vibediff .line-symbol { padding: 2px 5px; margin-right: 5px; align-self: center; color: var(--brand); border: 1px solid var(--stroke); background: var(--panel); border-radius: 5px }
+#vibediff .callers > h2 { display: flex; gap: 8px; align-items: center; font: 610 19px/1.3 var(--mono) }
+#vibediff .callers > h2 svg { width: 20px; color: var(--brand) }
+#vibediff .callers section { margin-top: 17px }
+#vibediff .callers p { margin: 9px 0 14px }
+#vibediff .explore-tabs { display: flex; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--stroke) }
+#vibediff .explore-tabs .plain-btn[aria-pressed=true] { background: var(--tint); color: var(--brand) }
+#vibediff .snippet { border: 1px solid var(--stroke); border-radius: 8px; margin: 10px 0 14px; overflow: hidden }
+#vibediff .snippet > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--soft); padding: 8px 11px; font-size: 11.5px; border-bottom: 1px solid var(--stroke) }
+#vibediff .snippet pre { font-size: 11.5px; line-height: 1.8; padding: 6px 0; white-space: pre-wrap; tab-size: 2 }
+#vibediff .snippet pre > span { display: flex; gap: 12px; padding-right: 10px }
+#vibediff .snippet small { flex: none; width: 40px; text-align: right; user-select: none; color: var(--quiet); font: inherit }
+#vibediff .snippet .match { background: var(--tint); box-shadow: inset 3px 0 var(--brand) }
+
+/* One review, one explicit submit */
+#vibediff .draft-bar { display: flex; gap: 9px; padding: 6px 16px; align-items: center; color: var(--brand); background: var(--tint); font-size: 12px; border-bottom: 1px solid var(--stroke) }
+#vibediff .draft-bar span { color: var(--quiet); font-size: 11px }
+#vibediff .draft-bar button { margin-left: auto; padding: 5px 8px }
+#vibediff .product .comment-kind { appearance: auto; padding: 4px 8px; font-size: 12px; background: var(--soft); border-radius: 6px; border: 1px solid var(--stroke); color: var(--ink); cursor: pointer }
+#vibediff .review-item { padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--stroke); position: relative }
+#vibediff .review-item > div { display: flex; align-items: center; gap: 5px }
+#vibediff .review-item textarea { display: block; resize: vertical; width: 100%; padding: 10px 12px; border: 1px solid var(--stroke); border-radius: 7px; background: var(--soft); line-height: 1.6 }
+#vibediff .review-item summary { font: 510 12px var(--mono); margin: 7px 0 10px }
+#vibediff .review-drafts > p { margin-top: 13px }
+#vibediff .review-drafts .modal-actions { flex-wrap: wrap }
+#vibediff .queued { display: flex; flex-direction: column; align-items: flex-start; width: calc(100% - 24px); margin: 8px auto; border-radius: 8px; padding: 10px 14px; background: var(--tint); font: 450 12.5px/1.55 var(--sans); gap: 4px }
+#vibediff .queued > span:first-child { color: var(--brand); font-weight: 600; font-size: 11px }
+#vibediff .queued > span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+@media (max-width: 620px) {
+  #vibediff .decision-heading { display: grid; grid-template-columns: auto 1fr auto }
+  #vibediff .decision-heading > svg:last-child { grid-column: 3; grid-row: 1 / 3 }
+  #vibediff .decision-heading span { grid-column: 2; margin-left: 0 }
+  #vibediff .scenario, #vibediff .last-pass { padding: 13px }
+  #vibediff .scenario-header .verdict { margin-left: 0 }
+  #vibediff .outputs { grid-template-columns: 1fr }
+  #vibediff .outputs > div + div { border-left: none; border-top: 1px solid var(--stroke) }
+  #vibediff .outputs > div { padding: 8px 11px }
+  #vibediff .product .end-story { flex-wrap: wrap }
+  #vibediff .review-drafts .modal-actions { justify-content: flex-end }
+  #vibediff .draft-bar { padding-inline: 10px }
+}
+#vibediff .outputs mark { color: var(--ink); background: color-mix(in srgb, var(--quiet) 16%, transparent); font-weight: 700; border-radius: 3px }
+#vibediff .outputs div + div mark { color: var(--brand); background: color-mix(in srgb, var(--brand) 13%, transparent) }
+#vibediff .review-item textarea { field-sizing: content; min-height: 5.5em; max-height: 38dvh }
