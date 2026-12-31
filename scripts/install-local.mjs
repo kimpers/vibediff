@@ -1,70 +1,211 @@
+// This same dependency-free program runs from the release download on stdin,
+// from a source checkout, and from the already-installed CLI.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
+  rmSync,
   symlinkSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, relative } from 'node:path';
+import { parseArgs } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 
+const repo = 'kimpers/vibediff';
 const home = realpathSync(homedir());
-const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-const archive = resolve(process.argv[2] ?? 'dist/vibediff-' + version + '.tgz');
 const prefix = join(home, '.local', 'share', 'vibediff');
 const pkg = join(prefix, 'node_modules', 'vibediff');
 const cli = join(pkg, 'dist', 'cli.mjs');
 const launcher = join(prefix, 'vibediff');
+const bin = join(home, '.local', 'bin', 'vibediff');
+const skill = join(home, '.agents', 'skills', 'vibediff');
 const links = [
-  [join(home, '.local', 'bin', 'vibediff'), launcher],
-  [join(home, '.agents', 'skills', 'vibediff'), join(pkg, 'skills', 'vibediff')],
+  [bin, launcher],
+  [skill, join(pkg, 'skills', 'vibediff')],
 ];
+const mcp = { command: bin, args: ['mcp'] };
+const json = path => JSON.parse(readFileSync(path, 'utf8'));
+const info = path => lstatSync(path, { throwIfNoEntry: false });
 
-function installed(path, target) {
-  const info = lstatSync(path, { throwIfNoEntry: false });
-  if (!info) return false;
-  if (info.isSymbolicLink()) {
+function linkStatus(path, target) {
+  const entry = info(path);
+  if (!entry) return 'missing';
+  if (entry.isSymbolicLink()) {
     const existing = resolve(realpathSync(dirname(path)), readlinkSync(path));
-    if (existing === target) return true;
-    if (target === launcher && existing === cli) return 'previous';
+    if (existing === target) return 'ready';
+    if (target === launcher && existing === cli) return 'legacy';
+    // Previous releases also documented npm install --global --prefix ~/.local.
+    const previous = join(home, '.local/lib/node_modules/vibediff');
+    const linked = join(previous, target === launcher ? 'dist/cli.mjs' : 'skills/vibediff');
+    if (existing === linked && json(join(previous, 'package.json')).name === 'vibediff') return 'legacy';
   }
   throw new Error('Refusing to replace an unrelated installation at ' + path);
 }
-for (const [path, target] of links) installed(path, target);
-mkdirSync(prefix, { recursive: true });
-execFileSync(
-  'npm',
-  [
-    'install',
-    '--prefix',
-    prefix,
-    '--omit=dev',
-    '--no-save',
-    '--no-fund',
-    '--no-audit',
-    '--ignore-scripts',
-    archive,
-  ],
-  { stdio: 'inherit' }
-);
-// Non-interactive SSH logins often lack the developer's Node version manager.
-// Pin the executable that installed VibeDiff, including paths with spaces.
-const quote = s => "'" + s.replaceAll("'", "'\\''") + "'";
-writeFileSync(launcher, '#!/bin/sh\nexec ' + quote(process.execPath) + ' ' + quote(cli) + ' "$@"\n', {
-  mode: 0o755,
-});
-for (const [path, target] of links) {
-  mkdirSync(dirname(path), { recursive: true });
-  const state = installed(path, target);
-  if (state === 'previous') unlinkSync(path);
-  if (state !== true) symlinkSync(relative(realpathSync(dirname(path)), target), path);
-  console.log(path);
+
+function validate(directory, expected) {
+  const manifest = json(join(directory, 'package.json'));
+  if (manifest.name !== 'vibediff' || manifest.version !== expected)
+    throw new Error('Unexpected package or version.');
+  for (const file of [
+    'dist/story.html',
+    'dist/app.html',
+    'scripts/install-local.mjs',
+    'skills/vibediff/SKILL.md',
+  ]) {
+    if (!info(join(directory, file))?.isFile()) throw new Error('Missing ' + file);
+  }
+  const version = execFileSync(process.execPath, [join(directory, 'dist/cli.mjs'), '--version'], {
+    encoding: 'utf8',
+    stdio: 'pipe',
+    timeout: 15000,
+  }).trim();
+  if (version !== expected) throw new Error('Unexpected CLI version.');
 }
-const installedVersion = execFileSync(links[0][0], ['--version'], { encoding: 'utf8' }).trim();
-if (installedVersion !== version) throw new Error('Unexpected CLI version. Check the package archive.');
-console.log('T3 MCP server command');
-console.log(JSON.stringify({ command: process.execPath, args: [cli, 'mcp'] }));
+
+function healthy(version) {
+  try {
+    validate(pkg, version);
+    return (
+      links.every(pair => linkStatus(...pair) === 'ready') &&
+      execFileSync(bin, ['--version'], { encoding: 'utf8', stdio: 'pipe', timeout: 15000 }).trim() === version
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function download(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(60000) });
+  if (!response.ok) throw new Error('Could not download the VibeDiff release (HTTP ' + response.status + ').');
+  return response;
+}
+
+async function latest() {
+  const data = await (await download('https://api.github.com/repos/' + repo + '/releases/latest')).json();
+  const version = /^v(\d+\.\d+\.\d+)$/.exec(data.tag_name)?.[1];
+  const name = 'vibediff-' + version + '.tgz';
+  const asset = data.assets?.find(a => a.name === name);
+  if (!version || !/^sha256:[a-f0-9]{64}$/.test(asset?.digest))
+    throw new Error('Missing VibeDiff package or SHA-256 digest in the latest release.');
+  return {
+    version,
+    digest: asset.digest,
+    url: 'https://github.com/' + repo + '/releases/download/v' + version + '/' + name,
+  };
+}
+
+function install(bytes, version, digest) {
+  for (const pair of links) linkStatus(...pair);
+  if (info(pkg) && (!info(pkg).isDirectory() || json(join(pkg, 'package.json')).name !== 'vibediff'))
+    throw new Error('Refusing to replace an unrelated package at ' + pkg);
+  mkdirSync(dirname(pkg), { recursive: true });
+  const staging = mkdtempSync(join(prefix, '.install-'));
+  const next = join(staging, 'package');
+  const backup = join(staging, 'previous');
+  try {
+    execFileSync('tar', ['-xf', '-', '-C', staging], { input: gunzipSync(bytes), stdio: 'pipe' });
+    validate(next, version);
+    writeFileSync(join(next, '.digest'), digest);
+
+    // Pin Node for non-interactive SSH logins, including paths with spaces.
+    const quote = s => "'" + s.replaceAll("'", "'\\''") + "'";
+    const script = '#!/bin/sh\nexec ' + quote(process.execPath) + ' ' + quote(cli) + ' "$@"\n';
+    const pending = join(staging, 'launcher');
+    writeFileSync(pending, script, { mode: 0o755 });
+    for (const [path, target] of links) {
+      const current = linkStatus(path, target);
+      if (current === 'ready') continue;
+      mkdirSync(dirname(path), { recursive: true });
+      const parent = realpathSync(dirname(path));
+      const link = relative(parent, target);
+      if (current === 'legacy') {
+        // The skills directory can be on a different filesystem from the package.
+        const replacement = join(parent, '.vibediff-' + process.pid);
+        symlinkSync(link, replacement);
+        try {
+          renameSync(replacement, path);
+        } catch (error) {
+          rmSync(replacement);
+          throw error;
+        }
+      } else symlinkSync(link, path);
+    }
+    // No download, extraction or validation while the old package is displaced.
+    if (info(pkg)) renameSync(pkg, backup);
+    try {
+      renameSync(next, pkg);
+      renameSync(pending, launcher);
+    } catch (error) {
+      if (!info(next)) renameSync(pkg, next);
+      if (info(backup)) renameSync(backup, pkg);
+      throw error;
+    }
+  } finally {
+    if (!info(backup) || info(pkg)) rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+async function main() {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major < 22 || (major === 22 && minor < 18)) throw new Error('Use Node.js 22.18 or newer.');
+  const bool = { type: 'boolean' };
+  const { values } = parseArgs({
+    options: { local: bool, doctor: bool, check: bool, json: bool },
+  });
+  const installed = existsSync(join(pkg, 'package.json')) ? json(join(pkg, 'package.json')).version : undefined;
+  const report = (status, version, extra = {}) => {
+    const command = (process.env.PATH ?? '')
+      .split(':')
+      .map(dir => join(dir, 'vibediff'))
+      .find(existsSync);
+    const onPath = !!command && realpathSync(command) === launcher;
+    if (values.json) return console.log(JSON.stringify({ status, version, ...extra, bin, skill, onPath, mcp }));
+    console.log('VibeDiff ' + version + ' · ' + status);
+    if (values.check) return;
+    if (!onPath) console.log('Add this to your shell profile\n  export PATH="$HOME/.local/bin:$PATH"');
+    if (values.doctor || status === 'Installed' || status === 'Updated')
+      console.log('Send `$vibediff setup` in T3 to enable inline reviews.');
+    if (status === 'Installed') console.log('Run `vibediff update` for future releases.');
+  };
+  if (values.doctor) {
+    if (!installed || !healthy(installed)) throw new Error('Incomplete installation. Run the installer again.');
+    return report('Ready', installed);
+  }
+
+  const release = values.local ? undefined : await latest();
+  const version = release?.version ?? json(new URL('../package.json', import.meta.url)).version;
+  if (release && installed && installed.localeCompare(version, 'en', { numeric: true }) > 0)
+    return report('Newer than latest release', installed, { latest: version });
+  if (
+    release &&
+    installed === version &&
+    existsSync(join(pkg, '.digest')) &&
+    readFileSync(join(pkg, '.digest'), 'utf8') === release.digest &&
+    healthy(version)
+  )
+    return report('Up to date', version);
+  if (values.check) return report('Update available', version, { installed });
+
+  const bytes = release
+    ? Buffer.from(await (await download(release.url)).arrayBuffer())
+    : readFileSync('dist/vibediff-' + version + '.tgz');
+  const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+  if (release && release.digest !== digest)
+    throw new Error('VibeDiff package checksum mismatch. Nothing was installed.');
+  install(bytes, version, digest);
+  report(installed && release ? 'Updated' : 'Installed', version, { previous: installed });
+}
+
+main().catch(error => {
+  console.error('VibeDiff · ' + error.message);
+  process.exitCode = 1;
+});

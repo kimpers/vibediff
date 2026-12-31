@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { fork, spawn } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fork, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { z } from 'zod';
 import { ReviewSession } from './session.ts';
@@ -24,6 +24,8 @@ In T3, ask $vibediff to review your changes or a GitHub PR.
 In a terminal
   vibediff [review] [source] [reviewer] [--connect] [--open] [--out FILE]
   vibediff serve SESSION [--ssh HOST] [--port N] [--open]
+  vibediff update [--check]               Install the latest release or only check
+  vibediff doctor                         Check this installation and show T3 setup
 
 Sources (local tracked changes against HEAD by default)
   --repo DIR                   Checkout root or directory in a checkout
@@ -133,6 +135,7 @@ async function main() {
       'no-serve': bool,
       json: bool,
       embedded: bool,
+      check: bool,
       version: { ...bool, short: 'v' },
       help: { ...bool, short: 'h' },
     },
@@ -170,14 +173,32 @@ async function main() {
     verify: ['scenario', 'json'],
     export: dest,
     mcp: [],
+    update: ['check', 'json'],
+    doctor: ['json'],
   };
   if (!Object.hasOwn(options, command)) throw new Error('Unknown command. See vibediff --help.');
   const resume = ['finish', 'serve', 'preview', 'export', 'verify'].includes(command);
   if (resume ? args.length !== 2 : args.length > 1)
     throw new Error(resume ? 'Expected a single session ID.' : 'Use -- before repository paths.');
   const bad = Object.keys(v).find(key => !options[command].includes(key));
-  if (bad || (paths.length && ((resume && command !== 'verify') || command === 'mcp')))
+  if (bad || (paths.length && !['prepare', 'review', 'verify'].includes(command)))
     throw new Error((bad ? '--' + bad : 'Paths') + ' cannot be used with ' + command + '.');
+  if (command === 'update' || command === 'doctor') {
+    const installer = fileURLToPath(new URL('../scripts/install-local.mjs', import.meta.url));
+    const result = spawnSync(
+      process.execPath,
+      [
+        installer,
+        ...(command === 'doctor' ? ['--doctor'] : []),
+        ...(v.check ? ['--check'] : []),
+        ...(v.json ? ['--json'] : []),
+      ],
+      { stdio: 'inherit' }
+    );
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+    return;
+  }
   if (command === 'mcp') return (await import('./t3app.ts')).startApp(version);
   if (command === 'preview' && !previewChild) return launchPreview(args[1], v.json);
   if (v.model && v['review-thread']) throw new Error('Choose one review generator.');

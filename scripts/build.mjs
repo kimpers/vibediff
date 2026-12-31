@@ -3,7 +3,15 @@ import { structuredPatch } from 'diff';
 import { renderMermaidSVG } from 'beautiful-mermaid';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-typescript.js';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs';
 import { replay } from '../sample/replay.ts';
 
 const read = path => readFileSync(path, 'utf8');
@@ -140,24 +148,32 @@ for (const embedded of [false, true]) {
 }
 console.log(files.length + ' complete file patches, 2 Mermaid diagrams, 2 measured render orders');
 
-// The production reader shares the Story styles and interactive patch with
-// the design study. Neither entry point imports the study or its sample data.
+// The release runs directly from its archive, including in a bare SSH login.
 const define = { __VERSION__: JSON.stringify(JSON.parse(read('package.json')).version) };
-await build({
+const cli = await build({
   entryPoints: ['src/engine/cli.ts'],
   outfile: 'dist/cli.mjs',
   bundle: true,
-  packages: 'external',
+  metafile: true,
+  minify: true,
   platform: 'node',
   format: 'esm',
   target: 'node22',
-  banner: { js: '#!/usr/bin/env node' },
+  // Bundled CommonJS dependencies use require for Node built-ins.
+  banner: {
+    js: "#!/usr/bin/env node\nimport { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+  },
   define,
 });
 chmodSync('dist/cli.mjs', 0o755);
+copyFileSync('scripts/install-local.mjs', 'dist/install.mjs');
+
+// The production reader shares the Story styles and interactive patch with
+// the design study. Neither entry point imports the study or its sample data.
 const reader = await build({
   entryPoints: ['src/reader/browser.ts', 'src/reader/app.ts', 'src/reader/story.css'],
   bundle: true,
+  metafile: true,
   write: false,
   outdir: 'dist',
   minify: true,
@@ -165,6 +181,31 @@ const reader = await build({
   legalComments: 'inline',
   define,
 });
+
+const bundled = new Set([...fontNames.map(font => 'node_modules/@fontsource-variable/' + font)]);
+for (const result of [cli, reader]) {
+  for (const input of Object.keys(result.metafile.inputs)) {
+    const directory = input.match(/^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0];
+    if (directory) bundled.add(directory);
+  }
+}
+const notices = [...bundled].sort().map(directory => {
+  const { name, version } = JSON.parse(read(directory + '/package.json'));
+  const license = readdirSync(directory).find(file => /^licen[sc]e(?:\.(?:md|txt))?$/i.test(file));
+  if (!license) throw new Error('Missing license for ' + name);
+  return (
+    name +
+    '@' +
+    version +
+    ' · https://www.npmjs.com/package/' +
+    name +
+    '/v/' +
+    version +
+    '\n\n' +
+    read(directory + '/' + license)
+  );
+});
+writeFileSync('dist/THIRD_PARTY_NOTICES.txt', notices.join('\n\n'));
 const asset = name => reader.outputFiles.find(f => f.path.endsWith('/' + name)).text;
 const appLicenses = ['@modelcontextprotocol/sdk', '@modelcontextprotocol/ext-apps', 'zod']
   .map(name => name + '\n' + read('node_modules/' + name + '/LICENSE'))

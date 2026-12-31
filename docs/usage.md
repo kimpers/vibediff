@@ -11,7 +11,7 @@ The skill runs these operations on the harness.
 3. `vibediff finish SESSION --json` checks the digest, file coverage, critical explanations, test names and anchors, then saves a Story and a portable HTML copy. Fix validation errors in the draft and finish the same session again. Changing the code calls for a new snapshot.
 4. The agent calls `vibediff_open` with the session. In the native [MCP App](https://modelcontextprotocol.io/docs/extensions/apps), the frame asks its own server for the report. The tool result shown to the model contains a compact summary. The HTML resource contains no repository data.
 
-**Upgrading to 0.2** — Existing published reviews can be reopened. New drafts require `scenarios`, `intent` and `followUps`. Regenerate unfinished drafts with `prepare`, or add those fields and the required Critical scenarios. Use 0.2 on both sides for grouped comments over SSH.
+**Upgrading** — Repeat [setup](../README.md#setup) once for versions before 0.3. After that use `$vibediff update` in T3 or `vibediff update` in a terminal. Finished Stories can be reopened. For unfinished drafts from before 0.2, regenerate with `prepare` or supply `scenarios`, `intent`, `followUps` and the required Critical scenarios. Grouped comments over SSH require 0.2 or later on both machines.
 
 The active thread can also review a draft prepared without `--connect`. In that case the Story saves local notes. Use `vibediff export SESSION --out review.html` for a fresh portable copy. The `--embedded` option fits the [T3 HTML viewer](https://github.com/pingdotgg/t3code/blob/main/docs/user/html-renders.md) for an offline fallback.
 
@@ -108,15 +108,12 @@ For example, `vibediff review --pr owner/repo#42 --model MODEL --connect --no-se
 
 Install the CLI, skill and MCP server in the environment that runs T3. In the normal T3 UI, the frame gets its HTML and review data over T3. There is no browser request to the harness’s localhost. The credentialed GitHub reads and the thread connection remain on the harness.
 
-For a browser outside T3, install the CLI on the reviewing computer as well. A checkout on that computer is unnecessary. Copy the tarball from `npm run package` to the target and run the following from its directory if installing without a source tree.
+For a browser outside T3, run the same [installer](../README.md#setup) on the reviewing computer as well. That computer only needs the CLI to open a remote review. Each installation updates independently.
 
 ```sh
-npm install --global --prefix "$HOME/.local" --ignore-scripts ./vibediff-0.2.0.tgz
-export PATH="$HOME/.local/bin:$PATH"
-vibediff --version
+curl -fsSL https://github.com/kimpers/vibediff/releases/latest/download/install.mjs | node
+"$HOME/.local/bin/vibediff" doctor
 ```
-
-That installs the CLI only. For a harness installed from a tarball, link `$HOME/.local/lib/node_modules/vibediff/skills/vibediff` into your agent’s skills directory. Register the absolute Node executable (`node -p process.execPath`) as the MCP command with the expanded absolute path to `$HOME/.local/lib/node_modules/vibediff/dist/cli.mjs` and `mcp` as its two arguments. Use one installation method on each machine.
 
 In Story, click the thread name in the header to open **Source & connection**. Copy the SSH command and replace `HOST` with the SSH alias for your harness. The command includes the session ID returned by `finish`. The longer snapshot hash identifies the content and cannot open a session. Portable HTML exports omit the session.
 
@@ -127,9 +124,21 @@ vibediff serve SESSION --ssh my-harness --open
 
 The local CLI runs OpenSSH in batch mode and starts `vibediff mcp` over stdio on the remote account. Use your normal SSH config for identity, port and jump host. The remote command runs under `sh` and includes `~/.local/bin` on PATH. Use the same remote user and state directory that captured the review. Connected reviews need the T3 CLI in that login. For a local browser on the harness, omit `--ssh`.
 
-For a version-managed Node installation, prefer `npm run install:local` on the harness. Its launcher remembers the absolute Node executable. Re-run it after removing or moving that Node version. The global npm tarball installation requires Node on the non-interactive SSH PATH. To check the remote login, run `ssh -T my-harness '~/.local/bin/vibediff --version'`.
+The launcher remembers the absolute Node executable, including when a version manager supplies it. If you remove or move that executable, repeat the installer with the new Node version. Check the remote login with `ssh -T my-harness '~/.local/bin/vibediff doctor'`.
 
 The listener binds to 127.0.0.1 with a random path and port. Use the exact printed URL and keep it private. `--port N` selects a local port. Ctrl+C closes the listener. On reconnect, refresh the page or check Notes. No remote HTTP service, public sharing URL or direct access to the remote checkout is needed.
+
+## Installation and recovery
+
+The installer and updater fetch the latest stable GitHub release. They verify the archive’s SHA-256 digest against GitHub’s release metadata and test the staged CLI before replacing the installed package in `~/.local/share/vibediff`. The launcher and skill keep the same paths. A checksum or startup failure leaves the previous package in place. If the installer reports an unrelated command or skill, inspect that path before moving anything.
+
+- `vibediff update --check` reads release metadata without downloading the archive. Normal reviews never check for updates.
+- `vibediff doctor --json` checks the local package, launcher and skill without network access. The `mcp` field supplies the command and arguments to T3. Registration is verified separately by `$vibediff setup`.
+- To inspect the installer before running it, download `install.mjs` from the [latest release](https://github.com/kimpers/vibediff/releases/latest), read it and run `node install.mjs`. Rerun setup in T3 after a manual install. If an existing session still has the previous tool list, open a fresh session.
+
+## Release a version
+
+From a clean checkout of the intended release commit, check the version in `package.json` and its lockfile. Run `npm ci`, `npm test` and `npm run test:package`. Inspect the archive and the installer before publishing. Attach `dist/install.mjs` and `dist/vibediff-X.Y.Z.tgz` together to a stable GitHub release tagged `vX.Y.Z` at that commit. Verify both asset digests and test the [public setup command](../README.md#setup) in an empty home directory.
 
 ## Storage and limits
 

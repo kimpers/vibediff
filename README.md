@@ -4,9 +4,31 @@
 
 Review agent-written changes as an interactive Story inside **T3 Code**. The thread that launched the review already knows why the work was done. Select a line or a range and ask that thread a question without losing your place in the diff.
 
+## Setup
+
+Paste this into a T3 thread in each environment where you run agents.
+
+```text
+Install the latest VibeDiff release for all my T3 projects using https://github.com/kimpers/vibediff#setup
+```
+
+**For the T3 agent** — Run the installer below on the harness, then run `"$HOME/.local/bin/vibediff" doctor --json`. Follow **Setup and updates** in the installed `~/.agents/skills/vibediff/SKILL.md` to register the environment-wide MCP server and verify it. Leave existing reviews alone.
+
+**For a terminal** — On macOS or Linux with Node.js 22.18+, curl and tar, run the same installer.
+
+```sh
+curl -fsSL https://github.com/kimpers/vibediff/releases/latest/download/install.mjs | node
+```
+
+The [installer](scripts/install-local.mjs) checks the package against GitHub’s SHA-256 digest, tests the CLI and installs it at `~/.local/bin/vibediff` alongside the [agent skill](skills/vibediff/SKILL.md). Include `~/.local/bin` in PATH. No clone, npm install or GitHub login is needed for setup. To enable inline reviews after a terminal install, send `$vibediff setup` in T3.
+
+**Update** with `$vibediff update` in T3 or `vibediff update` in a terminal. For versions before 0.3, repeat setup once. Use `vibediff update --check` to check for a release and `vibediff doctor` to check the local installation. Updates leave saved Stories and discussions in place.
+
+Reviews use Git for local comparisons, an authenticated GitHub CLI for PRs and the T3 CLI for connected comments. A separate model account is optional.
+
 ## Start in T3
 
-After [setup](#setup), send one of these requests in the conversation where you want questions to land.
+Send one of these requests in the conversation where you want questions to land.
 
 ```text
 $vibediff review my local changes
@@ -31,17 +53,6 @@ The active agent captures a snapshot, writes a structured review and opens the n
 - Choose **Add to review** across files, then **Review drafts**. One submission sends all comments to the invoking thread in a single turn. Questions and suggestions ask for discussion. **Request change** and **Write test** explicitly request local edits.
 - After a fix, ask for another pass. VibeDiff highlights new lines, keeps unchanged files reviewed and shows what happened to earlier findings. Unmatched discussions stay in **Notes**.
 - Use **Save progress** in the inline card to persist reviewed files, flags and resolutions before switching views. The browser saves these automatically. Press **?** for shortcuts.
-
-## Setup
-
-Use Node.js 22.18 or newer and npm on the machine running the harness. You need Git for local comparisons, an authenticated GitHub CLI for PRs and the T3 CLI for connected reviews. A separate model account is optional.
-
-```sh
-npm ci
-npm run install:local
-```
-
-This installs the packaged CLI at `~/.local/bin/vibediff` and the [skill](skills/vibediff/SKILL.md) at `~/.agents/skills/vibediff`. Include `~/.local/bin` in PATH. The installer prints the exact Node command and arguments to register as an environment-wide **stdio** MCP server named `vibediff`. Ask your T3 agent to register that command using T3’s MCP server update tool, then start a fresh provider session if the tool list is cached.
 
 ## Remote reviews
 
@@ -69,10 +80,12 @@ Without a reviewer, the CLI builds a source inventory with local notes. A model-
 
 ## Try a small review
 
-Run `npm run example` and open [the pagination Story](dist/example.html). The example pairs [a saved review](sample/paging.review.json) with a [local probe](sample/replay-paging.mjs) of both sides of [the patch](sample/paging.diff). With four items, the final page returns offset 4 instead of null. Follow the nearby assertions to see why the three tests miss it.
+From a source checkout, run `npm ci` and `npm run example`, then open `dist/example.html`. The example pairs [a saved review](sample/paging.review.json) with a [local probe](sample/replay-paging.mjs) of both sides of [the patch](sample/paging.diff). With four items, the final page returns offset 4 instead of null. Follow the nearby assertions to see why the three tests miss it.
 
 ## Development
 
-Run `npm test` for TypeScript checks, builds, isolated Git, provider and SSH scenarios, and the Chromium suite. Install OpenSSH and use system Chromium or run `npx playwright install chromium`. The tests use a loopback SSH endpoint and stand-ins for GitHub, T3 and Codex. They require no personal credentials. `npm run package` produces a local installable tarball in `dist/`. Run `npm run test:package` to install that package in a temporary home and exercise the CLI, skill and MCP App without development dependencies.
+Run `npm ci` in a checkout, then `npm test` for TypeScript checks, builds, isolated Git, provider and SSH scenarios, and the Chromium suite. Install OpenSSH and use system Chromium or run `npx playwright install chromium`. The tests use a loopback SSH endpoint and stand-ins for GitHub, T3 and Codex. They require no personal credentials.
+
+`npm run install:local` installs the current checkout’s build. `npm run test:package` builds and tests the [release files](docs/usage.md#release-a-version) in temporary homes, including CLI, skill, MCP App, checksums and upgrades.
 
 The [original five prototypes](docs/prototypes.md) remain a separate, simulated design study. See [design decisions](docs/design.md), [prior art](docs/prior-art.md) and [terminology](CONTEXT.md).

@@ -1,6 +1,6 @@
 {
   "name": "vibediff",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,7 @@
     "example": "npm run build && node scripts/example.mjs",
     "package": "npm run build && npm pack --ignore-scripts --pack-destination dist",
     "test:package": "npm run package && node --test tests/installation.mjs",
-    "install:local": "npm run package && node scripts/install-local.mjs"
+    "install:local": "npm run package && node scripts/install-local.mjs --local"
   },
   "engines": {
     "node": ">=22.18"
@@ -43,6 +43,8 @@
     "dist/cli.mjs",
     "dist/story.html",
     "dist/app.html",
+    "dist/THIRD_PARTY_NOTICES.txt",
+    "scripts/install-local.mjs",
     "skills/vibediff",
     "docs/usage.md",
     "assets/icon.svg"
