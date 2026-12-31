@@ -1,0 +1,52 @@
+{
+  "name": "vibediff",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "tsc --noEmit",
+    "test": "npm run check && npm run build && node --test sample/head/test/thumbnails.test.ts tests/*.test.mjs && playwright test",
+    "prepack": "npm run build",
+    "example": "npm run build && node scripts/example.mjs",
+    "package": "npm run build && npm pack --ignore-scripts --pack-destination dist",
+    "test:package": "npm run package && node --test tests/installation.mjs",
+    "install:local": "npm run package && node scripts/install-local.mjs"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "beautiful-mermaid": "1.1.3",
+    "diff": "10.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "6.0.2",
+    "@fontsource-variable/jetbrains-mono": "6.0.2",
+    "@fontsource-variable/newsreader": "6.0.3",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "@types/prismjs": "1.26.6",
+    "esbuild": "0.28.2",
+    "lucide-preact": "1.98.0",
+    "preact": "11.3.0",
+    "prismjs": "1.30.0",
+    "ssh2": "2.0.0",
+    "typescript": "7.1.2"
+  },
+  "description": "Review agent-written changes in T3 Code or a local browser",
+  "files": [
+    "dist/cli.mjs",
+    "dist/story.html",
+    "dist/app.html",
+    "skills/vibediff",
+    "docs/usage.md",
+    "assets/icon.svg"
+  ],
+  "bin": {
+    "vibediff": "dist/cli.mjs"
+  }
+}

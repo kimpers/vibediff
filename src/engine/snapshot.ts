@@ -1,0 +1,345 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { basename, resolve } from 'node:path';
+import { applyPatch, parsePatch, reversePatch, type StructuredPatch } from 'diff';
+import { z } from 'zod';
+import { decode, run } from './command.ts';
+import { inventory, testPath, type TestCase } from './inventory.ts';
+
+export type PatchRow = {
+  old: number | null;
+  new: number | null;
+  text: string;
+  hunk?: string;
+  noNewline?: true;
+};
+export type PatchFile = {
+  id: string;
+  path: string;
+  previous?: string;
+  status: string;
+  mode?: string;
+  binary: boolean;
+  added: number;
+  removed: number;
+  rows: PatchRow[];
+  tests: TestCase[];
+};
+export type Snapshot = {
+  id: string;
+  source: 'local' | 'github' | 'patch';
+  repo: string;
+  title: string;
+  base: string;
+  head: string;
+  url?: string;
+  warnings: string[];
+  files: PatchFile[];
+  raw: string;
+};
+type Input = {
+  cwd: string;
+  pr?: string;
+  patch?: string;
+  staged?: boolean;
+  untracked?: boolean;
+  base?: string;
+  head?: string;
+  paths?: string[];
+};
+type Capture = Omit<Snapshot, 'id' | 'files'> & {
+  context?: (file: PatchFile) => Promise<{ old: string } | { new: string }>;
+  expected?: { files: number; added: number; removed: number };
+};
+
+const maxBytes = 10 * 1024 * 1024;
+function checkSize(bytes: number) {
+  if (bytes > maxBytes)
+    throw new Error('Patch exceeds 10 MiB. Narrow the comparison with a path or smaller commit range.');
+}
+function patchFile(patch: StructuredPatch, i: number, header?: string): PatchFile {
+  // A piped Git diff can use mnemonic prefixes (commit/index/worktree)
+  // instead of a/ and b/. Never strip a real matching directory on both sides.
+  const pair = header?.match(/^diff --git "?([abciwo12])\/.* "?([abciwo12])\//);
+  const prefixed = header
+    ? pair && pair[1] !== pair[2]
+    : (patch.oldFileName === '/dev/null' || patch.oldFileName?.startsWith('a/')) &&
+      (patch.newFileName === '/dev/null' || patch.newFileName?.startsWith('b/'));
+  const removePrefix = (path?: string) => (prefixed && path && path !== '/dev/null' ? path.slice(2) : path);
+  const old = removePrefix(patch.oldFileName);
+  const next = removePrefix(patch.newFileName);
+  const path = next === '/dev/null' || patch.isDelete ? old : next;
+  if (!path || path === '/dev/null') throw new Error('Missing file path in patch ' + (i + 1));
+  const rows: PatchRow[] = [];
+  let added = 0,
+    removed = 0;
+  for (const hunk of patch.hunks) {
+    let before = hunk.oldStart,
+      after = hunk.newStart;
+    let header =
+      '@@ -' +
+      (before - Number(!hunk.oldLines)) +
+      ',' +
+      hunk.oldLines +
+      ' +' +
+      (after - Number(!hunk.newLines)) +
+      ',' +
+      hunk.newLines +
+      ' @@';
+    for (const line of hunk.lines) {
+      if (line.startsWith('\\')) {
+        if (rows.length) rows[rows.length - 1].noNewline = true;
+        continue;
+      }
+      if (line[0] === '-') removed++;
+      if (line[0] === '+') added++;
+      rows.push({
+        old: line[0] === '+' ? null : before++,
+        new: line[0] === '-' ? null : after++,
+        text: line.slice(1).replace(/\r$/, ''),
+        ...(header ? { hunk: header } : {}),
+      });
+      header = '';
+    }
+  }
+  const status =
+    patch.isCreate || old === '/dev/null'
+      ? 'Added'
+      : patch.isDelete || next === '/dev/null'
+        ? 'Deleted'
+        : patch.isRename
+          ? 'Renamed'
+          : patch.isCopy
+            ? 'Copied'
+            : 'Modified';
+  const mode = [patch.oldMode, patch.newMode].filter(Boolean).join(' → ');
+  if (!rows.length && !patch.isBinary && !mode && !patch.isRename && !patch.isCopy) {
+    throw new Error('Unsupported or incomplete patch for ' + path);
+  }
+  return {
+    id: 'f' + (i + 1),
+    path,
+    status,
+    ...(mode ? { mode } : {}),
+    ...(old && old !== '/dev/null' && old !== path ? { previous: old } : {}),
+    binary: !!patch.isBinary,
+    rows,
+    added,
+    removed,
+    tests: [],
+  };
+}
+
+async function materialize({ context, expected, ...source }: Capture): Promise<Snapshot> {
+  const { raw, warnings } = source;
+  checkSize(Buffer.byteLength(raw));
+  if (!raw.trim()) throw new Error('No changes in this comparison. Check the base, paths, or --untracked.');
+  if (/^diff --(?:cc|combined) /m.test(raw))
+    throw new Error('Resolve merge conflicts before generating a review.');
+  if (/^GIT binary patch$/m.test(raw))
+    throw new Error('Use git diff without --binary. Binary file names are supported.');
+  const patches = parsePatch(raw);
+  const headers = raw.match(/^diff --git .*$/gm);
+  const files = patches.map((p, i) => patchFile(p, i, headers?.[i]));
+  if (!files.length || (headers && headers.length !== files.length))
+    throw new Error('Incomplete file inventory in the diff.');
+  if (
+    expected &&
+    (files.length !== expected.files ||
+      files.reduce((n, f) => n + f.added, 0) !== expected.added ||
+      files.reduce((n, f) => n + f.removed, 0) !== expected.removed)
+  ) {
+    throw new Error(
+      'GitHub returned an incomplete diff. Fetch the PR locally and review its base and head instead.'
+    );
+  }
+  for (const [i, file] of files.entries()) {
+    if (file.binary) {
+      warnings.push(file.path + ' is binary. Only its metadata is available.');
+      continue;
+    }
+    if (!file.rows.length) continue;
+    let sources = {};
+    // Look outside the hunk only to recover names of enclosing tests. Rebuild
+    // the other side in memory from the exact patch, never the moving checkout.
+    if (
+      context &&
+      (testPath(file.path) || file.path.endsWith('.rs')) &&
+      file.status !== 'Added' &&
+      file.status !== 'Deleted'
+    ) {
+      try {
+        const side = await context(file);
+        const base = 'old' in side;
+        const other = applyPatch(base ? side.old : side.new, base ? patches[i] : reversePatch(patches[i]));
+        if (other === false) throw new Error('context mismatch');
+        sources = base ? { ...side, new: other } : { ...side, old: other };
+      } catch {
+        warnings.push('Only tests visible in the patch could be indexed for ' + file.path + '.');
+      }
+    }
+    file.tests = inventory(file.path, file.rows, sources);
+  }
+  const id = createHash('sha256')
+    .update(JSON.stringify([source.source, source.repo, source.url, source.base, source.head, raw]))
+    .digest('hex');
+  return { ...source, files, id };
+}
+
+async function gitCapture(input: Input): Promise<Capture> {
+  const cwd = (await run('git', ['rev-parse', '--show-toplevel'], input)).trimEnd();
+  const git = (args: string[], accept?: number[]) =>
+    run('git', ['--no-pager', '-c', 'core.quotePath=false', ...args], { cwd, accept });
+  const commit = async (ref: string) =>
+    (await git(['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'])).trim();
+  const head = input.head
+    ? await commit(input.head)
+    : (await git(['rev-parse', '-q', '--verify', 'HEAD'], [1])).trim();
+  if (input.base && !head) throw new Error('A base comparison needs a committed head.');
+  const base = input.base
+    ? (await git(['merge-base', await commit(input.base), head])).trim()
+    : head || (await git(['hash-object', '-t', 'tree', '--stdin'])).trim();
+  const args = [
+    'diff',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-relative',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '--find-renames',
+    '--unified=6',
+    '--submodule=short',
+  ];
+  const scope = ['--', ...(input.paths ?? [])];
+  const warnings: string[] = [];
+  let raw = await git([
+    ...args,
+    ...(input.staged ? ['--cached'] : []),
+    base,
+    ...(input.head ? [head] : []),
+    ...scope,
+  ]);
+  if (!input.head && !input.staged) {
+    const untracked = (await git(['ls-files', '--others', '--exclude-standard', '-z', ...scope]))
+      .split('\0')
+      .filter(Boolean);
+    if (untracked.length && !input.untracked) {
+      warnings.push(untracked.length + ' untracked file(s) excluded. Run with --untracked to include them.');
+    }
+    if (input.untracked) {
+      let bytes = Buffer.byteLength(raw);
+      for (const path of untracked) {
+        if (path.endsWith('/')) throw new Error('Nested repository at ' + path + '. Narrow the comparison.');
+        const patch = await git([...args, '--no-index', '--', '/dev/null', path], [1]);
+        bytes += Buffer.byteLength(patch);
+        checkSize(bytes);
+        raw += patch;
+      }
+    }
+  }
+  const target = input.head ? head : input.staged ? 'Index' : 'Working tree';
+  const repo = basename(cwd);
+  return {
+    source: 'local',
+    repo,
+    base,
+    head: target,
+    raw,
+    warnings,
+    title: input.head
+      ? input.head + ' against ' + input.base
+      : (input.staged ? 'Staged changes' : 'Working changes') + ' in ' + repo,
+    context: async file => ({
+      old: await run('git', ['cat-file', 'blob', base + ':' + (file.previous ?? file.path)], {
+        cwd,
+        limit: 2_000_000,
+      }),
+    }),
+  };
+}
+
+const oid = z.string().regex(/^[0-9a-f]{40,64}$/);
+const repository = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
+const pull = z.object({
+  title: z.string(),
+  changed_files: z.number().int(),
+  additions: z.number().int(),
+  deletions: z.number().int(),
+  base: z.object({ sha: oid }),
+  head: z.object({ sha: oid, repo: z.object({ full_name: repository }).nullish() }),
+});
+async function githubCapture({ pr, cwd }: Input): Promise<Capture> {
+  const gh = (args: string[]) => run('gh', args, { cwd });
+  const url = pr!.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)(?:\/files)?\/?$/);
+  const shorthand = pr!.match(/^(?:([\w.-]+\/[\w.-]+)#)?([1-9]\d*)$/);
+  const match = url ?? shorthand;
+  if (!match) throw new Error('Use a GitHub PR URL, owner/repo#123, or the PR number in a checkout.');
+  const repo = repository.parse(
+    match[1] || (await gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])).trim()
+  );
+  const endpoint = 'repos/' + repo + '/pulls/' + match[2];
+  const metadata = async () => pull.parse(JSON.parse(await gh(['api', '--method', 'GET', endpoint])));
+  const before = await metadata();
+  const raw = await gh(['api', '--method', 'GET', '-H', 'Accept: application/vnd.github.diff', endpoint]);
+  const after = await metadata();
+  if (before.base.sha !== after.base.sha || before.head.sha !== after.head.sha) {
+    throw new Error('The PR changed during capture. Run the review again for the new revision.');
+  }
+  return {
+    source: 'github',
+    repo,
+    title: before.title,
+    base: before.base.sha,
+    head: before.head.sha,
+    raw,
+    url: 'https://github.com/' + repo + '/pull/' + match[2],
+    warnings: [],
+    expected: { files: before.changed_files, added: before.additions, removed: before.deletions },
+    context: async file => {
+      const path = file.path.split('/').map(encodeURIComponent).join('/');
+      const content =
+        'repos/' + (before.head.repo?.full_name ?? repo) + '/contents/' + path + '?ref=' + before.head.sha;
+      return {
+        new: await run(
+          'gh',
+          ['api', '--method', 'GET', '-H', 'Accept: application/vnd.github.raw+json', content],
+          { cwd, limit: 2_000_000 }
+        ),
+      };
+    },
+  };
+}
+
+export async function capture(input: Input): Promise<Snapshot> {
+  const { pr, patch, staged, untracked, head, base, paths } = input;
+  if ((pr || patch) && ((pr && patch) || staged || untracked || head || base || paths?.length)) {
+    throw new Error('Use one source. Git options apply only to local comparisons.');
+  }
+  if ((staged && (base || head || untracked)) || (head && (!base || untracked))) {
+    throw new Error(
+      'Use --staged alone, or --base REF [--head REF]. Untracked files require a working tree comparison.'
+    );
+  }
+  if (patch) {
+    const inputStream = patch === '-' ? process.stdin : createReadStream(resolve(input.cwd, patch));
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    for await (const chunk of inputStream) {
+      bytes += chunk.length;
+      checkSize(bytes);
+      chunks.push(chunk);
+    }
+    const raw = decode(Buffer.concat(chunks));
+    return materialize({
+      source: 'patch',
+      title: patch === '-' ? 'Piped diff' : basename(patch),
+      repo: 'Patch',
+      base: 'Before',
+      head: 'After',
+      raw,
+      warnings: [],
+    });
+  }
+  return materialize(pr ? await githubCapture(input) : await gitCapture(input));
+}

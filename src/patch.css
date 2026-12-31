@@ -1,0 +1,97 @@
+#vibediff .diff {
+  --add-bg: #e7f8ed; --del-bg: #fff0ef; --pick: #dceaff; --add-gutter: #d7f2df; --del-gutter: #ffe2e1;
+  --keyword: #8f389b; --literal: #1556a4; --fn: #5d39b6; --ident: #86401c; --code: #253249;
+  border: 1px solid var(--stroke); border-radius: var(--radius-local); margin-top: 18px;
+  overflow: hidden; background: var(--panel); font-size: 12px; text-align: left; isolation: isolate;
+}
+#vibediff[data-theme=dark] .diff, #vibediff .mode-files .diff {
+  --add-bg: #142f2a; --del-bg: #392129; --pick: #203f6c; --add-gutter: #184036; --del-gutter: #492631;
+  --keyword: #ce9cf8; --literal: #a9dcbe; --fn: #90c5f9; --ident: #ffca84; --code: #dce5f4;
+}
+#vibediff .diff-head { display: flex; align-items: center; background: var(--soft); gap: 4px }
+#vibediff .expanded > .diff-head { border-bottom: 1px solid var(--stroke) }
+#vibediff .diff-toggle { flex: 1; min-height: 43px; gap: 8px; padding: 11px 13px; border-radius: 0; font: 520 12px/1.4 var(--mono); color: var(--ink) }
+#vibediff .diff-toggle > span:first-of-type { overflow-wrap: anywhere }
+#vibediff .diff-toggle:hover { color: var(--brand); background: var(--hover) }
+#vibediff .diff-toggle svg { color: var(--quiet) }
+#vibediff .diff-toggle .stats { margin-left: 3px; font-size: 11px; gap: 5px; flex-shrink: 0 }
+#vibediff .diff-toggle .expand-label { color: var(--brand); margin-left: auto; font: 560 12px var(--sans); white-space: nowrap }
+#vibediff .note-count { display: inline-flex; align-items: center; gap: 4px; color: var(--brand); font-size: 11px }
+#vibediff .diff-tools { display: flex; align-items: center; gap: 2px; padding-right: 8px }
+#vibediff .diff-hint { display: flex; align-items: center; background: var(--panel); padding: 7px 13px; border-bottom: 1px solid var(--hair); color: var(--quiet); font-size: 11px }
+#vibediff .diff-hint svg { margin-right: 6px }
+#vibediff .diff-hint span { white-space: pre }
+#vibediff .patch { width: 100%; overflow-x: auto; container-type: inline-size; color: var(--code); font: 440 12px/1.78 var(--mono); letter-spacing: -.015em; padding: 6px 0; font-variant-ligatures: none }
+#vibediff .line { display: flex; align-items: stretch; user-select: none; cursor: pointer; position: relative }
+#vibediff .line:hover { background: var(--tint) }
+#vibediff .line.added { background: var(--add-bg) }
+#vibediff .line.removed { background: var(--del-bg) }
+#vibediff .line.empty { background: repeating-linear-gradient(-45deg, var(--soft) 0, var(--soft) 4px, var(--hair) 4px, var(--hair) 5px) }
+#vibediff .line code { padding: 0 10px 0 6px; flex: 1; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; line-height: inherit; background: transparent; color: inherit }
+#vibediff .patch .gutter { align-items: start; justify-content: flex-end; gap: 0; font: inherit; font-size: 11px; line-height: 1.94; color: var(--quiet); padding: 0 0 0 9px; touch-action: none; cursor: crosshair; position: relative }
+#vibediff .gutter span { width: 28px; text-align: right; font-variant-numeric: tabular-nums }
+#vibediff .gutter b { width: 24px; text-align: right; padding-right: 2px }
+#vibediff .added .gutter { background: var(--add-gutter); color: var(--good) }
+#vibediff .removed .gutter { background: var(--del-gutter); color: var(--bad) }
+#vibediff .gutter svg { opacity: 0; position: absolute; top: 1px; left: 2px; background: var(--brand); color: var(--onbrand); padding: 2px; width: 18px; height: 18px; border-radius: 4px; box-shadow: 0 1px 3px #18375f21 }
+#vibediff .line:hover .gutter svg, #vibediff .gutter:focus-visible svg { opacity: 1 }
+#vibediff .line:hover:not(.selected) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 36%, transparent) }
+#vibediff .line.selected { background: var(--pick); box-shadow: inset 3px 0 var(--brand) }
+#vibediff .line.selected > .gutter { background: transparent; color: var(--brand) }
+#vibediff .line-risk { margin-right: 5px; justify-content: center; min-height: 18px; align-self: center; padding: 0 5px; border-radius: 5px; color: var(--warn); background: var(--caution); border: 1px solid var(--warning-line) }
+#vibediff .line.risk-line:not(.selected) { background: var(--caution); box-shadow: inset 3px 0 var(--warn) }
+#vibediff .line-risk:hover { border-color: var(--warn) }
+#vibediff .line .keyword, #vibediff .line .operator { color: var(--keyword) }
+#vibediff .line :is(.string, .number, .boolean, .builtin) { color: var(--literal) }
+#vibediff .line .function { color: var(--fn) }
+#vibediff .line .class-name { color: var(--ident) }
+#vibediff .line .punctuation { color: color-mix(in srgb, var(--code) 77%, transparent) }
+#vibediff .patch.nowrap > .line { width: max-content; min-width: 100% }
+#vibediff .patch.nowrap code { white-space: pre; min-width: max-content }
+#vibediff .pair { display: grid; grid-template-columns: repeat(2, minmax(260px, 1fr)); min-width: 520px }
+#vibediff .pair .line:first-child { border-right: 1px solid var(--stroke) }
+#vibediff .patch.nowrap .pair { min-width: 151ch }
+#vibediff .discussion, #vibediff .composer {
+  margin: 10px 13px; background: var(--panel); border-radius: 10px; border: 1px solid var(--stroke);
+  box-shadow: 0 2px 8px #1930480b; font: 450 13px/1.5 var(--sans); color: var(--body); overflow-wrap: anywhere;
+  scroll-margin: 18px; max-width: 800px
+}
+#vibediff .composer { padding: 11px 13px; border-color: color-mix(in srgb, var(--brand) 55%, var(--stroke)) }
+#vibediff .compose-top, #vibediff .compose-actions, #vibediff .discussion-top { display: flex; gap: 8px; align-items: center; font-size: 12px; flex-wrap: wrap }
+#vibediff .compose-top > :last-child { margin-left: auto }
+#vibediff .compose-top strong { font-family: var(--mono); color: var(--brand) }
+#vibediff .recipient { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 3px 0; font-size: 12px }
+#vibediff .recipient strong { color: var(--ink) }
+#vibediff .origin-label { font-size: 11px; color: var(--brand); background: var(--tint); padding: 2px 6px; border-radius: 4px }
+#vibediff .thread-context { padding: 8px 14px; font-size: 12px; color: var(--quiet) }
+#vibediff .thread-context summary { cursor: pointer; font-weight: 550; color: var(--brand) }
+#vibediff .thread-context p { margin: 5px 0 0 }
+#vibediff .composer textarea, #vibediff .manual-copy { resize: vertical; width: 100%; border-radius: 6px; padding: 9px 11px; background: var(--soft); margin: 6px 0 9px; border: 1px solid var(--stroke); display: block; font-size: 13px; color: var(--ink) }
+#vibediff .compose-actions { justify-content: flex-end }
+#vibediff .compose-actions > span { color: var(--quiet); font-size: 11px; margin-right: auto }
+#vibediff .discussion-top { justify-content: space-between; background: var(--soft); border-radius: 10px; padding: 3px }
+#vibediff .discussion.resolved .discussion-top button { color: var(--good) }
+#vibediff .exchange { padding: 14px; display: grid; gap: 15px; border-top: 1px solid var(--hair) }
+#vibediff .comment { display: flex; align-items: flex-start; gap: 11px }
+#vibediff .comment strong { color: var(--ink); font-size: 12px; margin-right: 8px }
+#vibediff .comment p { white-space: pre-wrap; margin-top: 3px; line-height: 1.55 }
+#vibediff .avatar { width: 25px; height: 25px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; background: var(--hover); flex: none }
+#vibediff .avatar.bot { background: var(--tint); color: var(--brand) }
+#vibediff .discussion .reply { color: var(--brand); margin: 0 14px 10px 40px }
+@container (max-width: 530px) {
+  #vibediff .patch .line { font-size: 11px; line-height: 1.8 }
+  #vibediff .line .gutter { padding-left: 5px; font-size: 10px; line-height: 1.98 }
+  #vibediff .gutter span { width: 21px }
+  #vibediff .gutter b { width: 15px }
+  #vibediff .line code { padding-left: 4px; padding-right: 5px }
+  #vibediff .compose-actions > span { display: none }
+  #vibediff .discussion, #vibediff .composer { margin: 9px 5px }
+}
+@media (max-width: 650px) {
+  #vibediff .diff-toggle { font-size: 10.5px; padding: 9px 8px; gap: 5px }
+  #vibediff .diff-toggle .stats { font-size: 10px; margin-left: 0; gap: 3px }
+  #vibediff .diff-toggle .file-symbol, #vibediff .diff-hint span { display: none }
+  #vibediff .diff-tools { padding-right: 4px }
+  #vibediff .diff-toggle .expand-label { font-size: 10.5px }
+  #vibediff .diff-hint { font-size: 10.5px; padding-left: 9px }
+}

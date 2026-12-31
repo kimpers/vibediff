@@ -1,0 +1,68 @@
+{
+  "snapshot": "cef1839d2ec4fba245a8d184f423b859604d6e0f8449636d38aeaf1110e45c46",
+  "title": "Read one page at a time",
+  "overview": "The gallery can now load two items without reading the entire collection. It asks for one extra item to decide whether to offer another page. The new check gets that decision wrong when the last page is exactly full.",
+  "changes": [
+    {
+      "file": "f2",
+      "kind": "Critical",
+      "title": "Decide when to stop",
+      "summary": "The old code compared the end offset with the total number of items. Now page receives a small window. It returns the first two items and uses the window length to decide whether a next offset exists.",
+      "rationale": "Reading one extra row answers the only question the gallery needs to ask. A separate count would cost another query and could disagree with the rows we just fetched.",
+      "tradeoff": "A full page only proves that the current page exists. The extra row must be present before the gallery offers another page. With four items, the second page returns offset 4 and the next request is empty."
+    },
+    {
+      "file": "f1",
+      "kind": "Critical",
+      "title": "Bound the gallery read",
+      "summary": "The public entry point now takes a read function instead of an array. It requests three items at the current offset and passes the window to page. Existing callers need to supply that function.",
+      "rationale": "Keeping the page size inside gallery gives every caller the same lookahead behavior. Passing an array would still require callers to fetch all the results.",
+      "tradeoff": "The reader must return an ordered, contiguous slice. If the storage layer returns a partial result early, this interface can’t distinguish it from the end of the collection."
+    },
+    {
+      "file": "f4",
+      "kind": "Tests",
+      "title": "Check page boundaries",
+      "summary": "The examples cover one and three items with a page size of two. Neither case ends on a full page.",
+      "rationale": "",
+      "tradeoff": ""
+    },
+    {
+      "file": "f3",
+      "kind": "Test utility",
+      "title": "Supply a predictable reader",
+      "summary": "The fixture adapts an ordered list of IDs to the new read function so each test can control exactly which rows remain.",
+      "rationale": "",
+      "tradeoff": ""
+    }
+  ],
+  "tests": [
+    {"file":"f4","name":"it_renders_all_items","line":6,"side":"new","motivation":"Combines the two pages and compares all three IDs in order. This catches a skipped or repeated item at the boundary."},
+    {"file":"f4","name":"it_keeps_the_lookahead_for_the_next_page","line":13,"side":"new","motivation":"With three items available, the first page must contain two and resume at offset 2. The extra item must stay out of the visible results."},
+    {"file":"f4","name":"it_stops_after_a_short_page","line":18,"side":"new","motivation":"A single item yields no next offset. This prevents a redundant request when the last page is short."}
+  ],
+  "findings": [
+    {
+      "file":"f2","side":"new","line":6,
+      "title":"A full last page offers an empty page",
+      "explanation":"At offset 2 with four items and a page size of two, the reader returns exactly two items. The >= comparison still sets next to 4. A client following that offset gets an empty page.",
+      "missingTest":"Read four items in pages of two and assert that the second page has next set to null.",
+      "suggestion":"Use window.length > size. Only a third item proves another page exists."
+    }
+  ],
+  "modules": [
+    {"file":"f1","name":"gallery","depth":"Deep","api":"gallery(read, start)","why":"The caller supplies a reader and an offset. The gallery owns the page size, the extra read and the conversion to a page."},
+    {"file":"f2","name":"page","depth":"Shallow","api":"page(window, start, size)","why":"Callers must know to provide one extra item, an absolute offset and a matching size. The hardest invariant still lives outside the function."},
+    {"file":"f3","name":"source","depth":"Shallow","api":"source(...ids)","why":"A small slice adapter mirrors the read contract. That makes the ordering and boundaries easy to check in a test."}
+  ],
+  "architecture": [
+    {"from":"f1","to":"f3","label":"read up to three items"},
+    {"from":"f1","to":"f2","label":"turn a window into a page"}
+  ],
+  "trace": [
+    {"from":"f1","to":"f3","label":"read offset 2 count 3"},
+    {"from":"f3","to":"f1","label":"bee and cat"},
+    {"from":"f1","to":"f2","label":"two items at offset 2"},
+    {"from":"f2","to":"f1","label":"next 4 instead of null"}
+  ]
+}

@@ -1,0 +1,176 @@
+@import './patch.css';
+@import './views.css';
+@import './panels.css';
+
+body { margin: 0 }
+:root {
+  --sans: inter, var(--font-sans, system-ui), sans-serif;
+  --mono: jetbrains-mono, var(--font-mono, monospace), monospace;
+  --serif: newsreader, Georgia, serif;
+}
+#vibediff, #vibediff * { box-sizing: border-box; min-width: 0 }
+#vibediff :is(button, input, textarea, select) { font: inherit; color: inherit }
+#vibediff button { display: inline-flex; align-items: center; cursor: pointer; text-align: left; line-height: 1.35; flex-shrink: 0; -webkit-tap-highlight-color: transparent; transition: background-color .13s, border-color .13s, color .13s }
+#vibediff :where(button, input, textarea, select) { margin: 0; background: transparent; border: 0; padding: 0; appearance: none }
+#vibediff button:disabled { cursor: default; opacity: .44 }
+#vibediff button:focus-visible, #vibediff [role=button]:focus-visible, #vibediff :is(textarea, input, select):focus-visible {
+  outline: 2px solid var(--brand); outline-offset: 1px; z-index: 2;
+}
+#vibediff :where(h1, h2, h3, p, pre) { margin: 0 }
+#vibediff :where(code, pre, kbd) { font-family: var(--mono) }
+#vibediff svg { flex-shrink: 0; vertical-align: middle }
+#vibediff svg.lucide { stroke-width: 1.8 }
+#vibediff button > svg[width="24"], #vibediff .icon-btn > svg { width: 16px; height: 16px }
+#vibediff .workspace {
+  --ink: #1a2333; --body: #424d61; --quiet: #5b667c; --faint: #9ca7b9;
+  --panel: #fff; --soft: #f6f8fb; --hover: #eef1f7; --stroke: #dfe4eb; --hair: #e9edf2;
+  --brand: #3153d7; --onbrand: #fff; --tint: #edf2ff;
+  --good: #087557; --bad: #b6394e; --warn: #a74a13; --wash: #ffeff1;
+  --caution: #fff7eb; --warning-line: #f3d5a9;
+  --radius-local: 9px;
+  --gutter: clamp(18px, 3vw, 46px);
+  display: flex; flex-direction: column; width: 100%; height: var(--frame); min-height: 360px;
+  position: relative; color: var(--ink); font-family: var(--sans); font-size: 13px;
+  line-height: 1.5; letter-spacing: -.013em; font-weight: 450; color-scheme: light;
+  font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased;
+}
+#vibediff[data-theme=dark] .workspace, #vibediff .workspace.mode-files {
+  --ink: #e1e6f0; --body: #bec5d4; --quiet: #9aa6ba; --faint: #748099;
+  --panel: #151921; --soft: #1c212c; --hover: #272e3b; --stroke: #323a48; --hair: #2b313e;
+  --brand: #91b5ff; --onbrand: #081532; --tint: #20314f; --warn: #ffb36d; --bad: #ff8c9e;
+  --good: #62dbac; --wash: #40272c; --caution: #33281f; --warning-line: #5b412a;
+  --radius-local: 6px; color-scheme: dark;
+}
+#vibediff .workspace > main { flex: 1; min-height: 0; display: flex; overflow: hidden; background: var(--panel) }
+#vibediff .workspace :where(section, aside, article, div) { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--quiet) 28%, transparent) transparent }
+#vibediff .workspace :where(button, summary) { touch-action: manipulation }
+#vibediff .workspace ::selection { background: color-mix(in srgb, var(--brand) 21%, transparent) }
+#vibediff :where(h1, h2, h3) { text-wrap: pretty; color: var(--ink); line-height: 1.2 }
+#vibediff h1 { font-size: 32px; font-weight: 660; letter-spacing: -.047em }
+#vibediff h2 { font-size: 23px; font-weight: 660; letter-spacing: -.034em }
+#vibediff h3 { font-size: 13px; font-weight: 640 }
+#vibediff p { text-wrap: pretty; line-height: 1.65; color: var(--body) }
+#vibediff strong, #vibediff b { font-weight: 630 }
+#vibediff .spacer { flex: 1 1 auto }
+#vibediff .positive { color: var(--good) }
+#vibediff .warning { color: var(--warn) }
+#vibediff .faint { color: var(--faint) }
+#vibediff .eyebrow, #vibediff .toc h3, #vibediff .case-list h3 {
+  display: flex; align-items: center; gap: 7px; font-size: 10.5px; line-height: 1.5;
+  letter-spacing: .09em; text-transform: uppercase; font-weight: 700; color: var(--quiet)
+}
+#vibediff .eyebrow.warning { color: var(--warn) }
+#vibediff .lead { font-size: 15px; line-height: 1.65; letter-spacing: -.012em }
+#vibediff :is(.icon-btn, .plain-btn, .secondary, .primary, .compare-btn) {
+  font-size: 12px; line-height: 1.35; border-radius: 7px; white-space: nowrap; padding: 7px 10px;
+  background: transparent; color: var(--body); gap: 6px; font-weight: 550; justify-content: center
+}
+#vibediff .icon-btn { width: 29px; height: 29px; padding: 0; color: var(--quiet); border-radius: 6px }
+#vibediff :is(.secondary, .primary, .compare-btn) { padding: 8px 13px; color: var(--ink); border: 1px solid var(--stroke); background: var(--panel); box-shadow: 0 1px 2px #14264408 }
+#vibediff :is(.icon-btn, .plain-btn, .secondary, .compare-btn):not(:disabled):hover { background: var(--hover); color: var(--ink) }
+#vibediff .icon-btn[aria-pressed=true] { color: var(--brand); background: var(--tint) }
+#vibediff .primary { border-color: var(--brand); background: var(--brand); color: var(--onbrand) }
+#vibediff .primary:not(:disabled):hover { filter: brightness(.93) }
+#vibediff .primary:active, #vibediff .secondary:active { transform: translateY(1px) }
+#vibediff .global button { transition: none }
+#vibediff .global { flex: none; z-index: 4; background: var(--panel) }
+#vibediff .topline, #vibediff .contextline, #vibediff .brand, #vibediff .global-right, #vibediff .global nav { display: flex; align-items: center }
+#vibediff .brand, #vibediff .global-right { gap: 9px; flex: 1; flex-basis: 0 }
+#vibediff .brand { font-size: 20px; font-weight: 740; letter-spacing: -.055em }
+#vibediff .progress { font-size: 12px; line-height: 1.4; color: var(--quiet); font-weight: 520 }
+#vibediff .progress > div:first-child { display: flex; justify-content: space-between; margin-bottom: 9px }
+#vibediff .progress b { color: var(--body); font: 550 11.5px var(--mono) }
+#vibediff .progress-track { background: var(--stroke); height: 5px; border-radius: 5px; overflow: hidden }
+#vibediff .progress-track span { display: block; height: 100%; background: var(--brand); border-radius: 5px; transition: width .2s }
+#vibediff .stats { display: inline-flex; gap: 6px; font: 550 11.5px var(--mono); letter-spacing: -.025em; align-items: center; white-space: nowrap }
+#vibediff .stats :first-child { color: var(--good) }
+#vibediff .stats :last-child { color: var(--bad) }
+#vibediff .category, #vibediff .depth, #vibediff .case-result {
+  display: inline-flex; flex: none; align-items: center; gap: 6px;
+  font: 620 11px/1.5 var(--sans); letter-spacing: .005em; padding: 2px 7px;
+  border-radius: 5px; color: var(--body); background: var(--hover)
+}
+#vibediff .category.critical { color: var(--bad); background: var(--wash) }
+#vibediff .category.critical::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--bad) }
+#vibediff .category.tests, #vibediff .case-result { color: var(--good); background: color-mix(in srgb, var(--good) 9%, var(--panel)) }
+#vibediff .category.test { color: var(--brand); background: var(--tint) }
+#vibediff .risk-link {
+  background: var(--caution); color: var(--warn); border: 1px solid var(--warning-line);
+  border-radius: var(--radius-local); padding: 12px 15px; gap: 11px; width: 100%; font-size: 13px
+}
+#vibediff .risk-link:hover { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 5%, var(--caution)) }
+#vibediff .risk-link > span { flex: 1 }
+#vibediff .risk-link span span { display: block; font-size: 12px; line-height: 1.5; color: var(--body); margin-top: 2px }
+#vibediff .change h2 { margin: 10px 0 }
+#vibediff .change { scroll-margin-top: 22px }
+#vibediff .explanation { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; color: var(--body) }
+#vibediff .explanation p + p { margin-top: 9px }
+#vibediff .explanation strong { color: var(--ink); margin-right: .28em }
+#vibediff .evidence { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 13px }
+#vibediff .evidence button { border-radius: 6px; font-weight: 560; font-size: 11.5px; color: var(--brand); gap: 7px; background: var(--tint); padding: 6px 9px }
+#vibediff .evidence button:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 40%, transparent) }
+#vibediff .evidence span { font: 540 11px var(--mono) }
+#vibediff .evidence button > svg { width: 13px; height: 13px }
+#vibediff .review-actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; margin: 11px 0 0 }
+#vibediff .review-actions button { color: var(--quiet) }
+#vibediff .review-actions button:first-child[aria-pressed=true] { color: var(--warn); background: var(--caution) }
+#vibediff .review-actions button:last-child { color: var(--ink); border: 1px solid var(--stroke) }
+#vibediff .review-actions button:last-child[aria-pressed=true] { color: var(--good) }
+#vibediff .toast { position: absolute; bottom: 23px; left: 50%; transform: translateX(-50%); z-index: 6; border-radius: 9px; background: var(--ink); color: var(--panel); padding: 10px 16px; font-size: 12px; font-weight: 550; text-align: center; box-shadow: 0 6px 18px #0b132330; pointer-events: none }
+
+@media (max-width: 770px) {
+  #vibediff .brand { font-size: 17px; gap: 6px }
+  #vibediff .brand svg { width: 24px; height: 24px }
+}
+@media (max-width: 670px) {
+  #vibediff .brand span { display: none }
+}
+@media (max-width: 545px) {
+  #vibediff .explanation, #vibediff .lead { font-size: 13px }
+  #vibediff h1 { font-size: 26px }
+  #vibediff h2 { font-size: 20px }
+  #vibediff .evidence { gap: 4px }
+  #vibediff .evidence button { font-size: 11px; padding: 6px; gap: 4px }
+}
+@media (max-width: 375px) {
+  #vibediff .brand svg { width: 22px }
+}
+@media (prefers-reduced-motion: reduce) {
+  #vibediff *, #vibediff ::before, #vibediff ::after { transition: none !important; animation: none !important }
+}
+#vibediff.embedded .workspace { --radius-local: var(--radius, 9px) }
+#vibediff.embedded .workspace:not(.mode-files) { --panel: var(--card, #fff); --ink: var(--foreground, #1a2333) }
+#vibediff.embedded .story-intro h1 { color: var(--ink) }
+@media (prefers-color-scheme: dark) {
+  #vibediff.embedded .workspace:not(.mode-files) {
+    color-scheme: dark;
+    --panel: color-mix(in srgb, var(--card, #111) 97%, var(--info, #3b82f6));
+    --ink: var(--foreground, #f5f5f5);
+    --body: color-mix(in srgb, var(--ink) 84%, var(--panel));
+    --quiet: color-mix(in srgb, var(--ink) 68%, var(--panel));
+    --faint: color-mix(in srgb, var(--ink) 47%, var(--panel));
+    --soft: color-mix(in srgb, var(--panel) 94%, var(--ink));
+    --hover: color-mix(in srgb, var(--panel) 90%, var(--ink));
+    --stroke: color-mix(in srgb, var(--ink) 16%, var(--border, #191919));
+    --hair: color-mix(in srgb, var(--ink) 11%, var(--panel));
+    --tint: color-mix(in srgb, var(--brand) 16%, var(--panel));
+    --good: color-mix(in srgb, var(--success, #10b981) 68%, var(--ink));
+    --bad: color-mix(in srgb, var(--destructive, #fb414a) 64%, var(--ink));
+    --wash: color-mix(in srgb, var(--bad) 12%, var(--panel));
+    --warn: color-mix(in srgb, var(--warning, #fe9a00) 66%, var(--ink));
+    --caution: color-mix(in srgb, var(--warn) 9%, var(--panel));
+    --warning-line: color-mix(in srgb, var(--warn) 28%, var(--panel));
+    --onbrand: var(--background, #0a0a0a)
+  }
+  #vibediff.embedded .mode-story { --brand: color-mix(in srgb, var(--primary, #346bf1) 56%, var(--ink)) }
+  #vibediff.embedded :is(.toc-link[aria-current], .queue-nav > button:hover, .case-list .case:hover, .tile-icon) { background: var(--tint); fill: var(--tint) }
+  #vibediff.embedded .workspace .diff {
+    --add-bg: #142f2a; --del-bg: #392129; --pick: #203f6c; --add-gutter: #184036; --del-gutter: #492631;
+    --keyword: #ce9cf8; --literal: #a9dcbe; --fn: #90c5f9; --ident: #ffca84; --code: #dce5f4
+  }
+}
+
+#vibediff .sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0
+}

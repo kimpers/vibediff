@@ -1,0 +1,71 @@
+/* Architecture and evidence */
+#vibediff .architecture { margin-top: 20px; border: 1px solid var(--stroke); border-radius: 12px; overflow: hidden; background: var(--panel) }
+#vibediff .arch-tabs { display: flex; align-items: center; gap: 17px; padding: 0 16px; border-bottom: 1px solid var(--stroke); background: var(--soft) }
+#vibediff .arch-tabs button { gap: 7px; padding: 13px 2px 12px; font-size: 12px; font-weight: 550; border-bottom: 2px solid transparent; color: var(--quiet); margin-bottom: -1px }
+#vibediff .arch-tabs button:hover { color: var(--ink) }
+#vibediff .arch-tabs button[aria-pressed=true] { border-color: var(--brand); color: var(--brand); font-weight: 620 }
+#vibediff .arch-tabs .source-btn { margin-left: auto; padding-inline: 3px }
+#vibediff .mermaid-view { padding: 12px 16px 4px; overflow-x: auto; background-image: radial-gradient(color-mix(in srgb, var(--stroke) 74%, transparent) .8px, transparent .9px); background-size: 14px 14px }
+#vibediff .diagram-caption { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--quiet); padding: 8px 17px 12px; font-size: 11px }
+#vibediff .diagram-caption span { font: 10.5px var(--mono) }
+#vibediff .diagram-source, #vibediff .suggestion pre { font: 450 12px/1.7 var(--mono); padding: 14px 17px; overflow-x: auto; background: var(--soft); color: var(--body) }
+#vibediff .depth-list button { display: flex; align-items: flex-start; width: 100%; gap: 15px; border-bottom: 1px solid var(--hair); padding: 16px 18px; font-size: 12.5px; color: var(--body); line-height: 1.55 }
+#vibediff .depth-list button:hover { background: var(--soft) }
+#vibediff .depth-list button:last-child { border-bottom: 0 }
+#vibediff .depth-list button > span:nth-child(2) { flex: 1 }
+#vibediff .depth-list button > svg { margin-top: 3px; color: var(--brand) }
+#vibediff .depth-list strong { color: var(--ink); font-size: 13px }
+#vibediff .depth-list code { font-size: 11.5px; color: var(--quiet); margin-left: 11px; overflow-wrap: anywhere }
+#vibediff .depth-list span span { display: block; margin-top: 3px }
+#vibediff .depth.Deep { background: var(--tint); color: var(--brand) }
+#vibediff .depth-list .depth { width: 62px; justify-content: center }
+#vibediff .overview-credit, #vibediff .provenance { color: var(--quiet); font-size: 11.5px; margin-top: 16px; line-height: 1.6 }
+/* Local dialogs */
+#vibediff .dialog {
+  width: min(580px, calc(100% - 30px)); margin: auto; border: 1px solid var(--stroke);
+  box-shadow: 0 24px 100px #101b343d; padding: 0; color: var(--ink); background: var(--panel);
+  border-radius: 15px; max-height: calc(var(--frame) - 30px); overflow: hidden; font: inherit
+}
+#vibediff .dialog[open] { animation: open-card .13s ease-out }
+#vibediff .dialog::backdrop { background: #101c3859; backdrop-filter: blur(3px) }
+#vibediff .dialog-inside { display: flex; flex-direction: column; max-height: calc(var(--frame) - 32px) }
+#vibediff .dialog-top { display: flex; align-items: center; justify-content: space-between; padding: 11px 18px 11px 23px; background: var(--soft); border-bottom: 1px solid var(--stroke); color: var(--quiet); font-size: 12px; font-weight: 560 }
+#vibediff .dialog-scroll { padding: 23px 26px 27px; overflow: auto; overscroll-behavior: contain }
+#vibediff .dialog-scroll > div > h2 + p { margin-top: 9px; font-size: 13.5px }
+#vibediff :is(.modal-finding, .modal-overview) { width: min(690px, calc(100% - 28px)) }
+#vibediff .modal-actions { display: flex; align-items: center; justify-content: flex-end; margin-top: 19px; gap: 9px; flex-wrap: wrap }
+#vibediff .modal-actions > span { margin-right: auto; color: var(--quiet); font-size: 11.5px }
+#vibediff .empty-notes { padding: 21px; text-align: center; color: var(--quiet); background: var(--soft); border-radius: 9px }
+#vibediff .empty-notes h3 { margin: 8px 0 3px }
+#vibediff .empty-notes button { margin-top: 14px }
+#vibediff .shortcuts h2 { margin-bottom: 10px }
+#vibediff .shortcuts > div { padding: 9px 0; display: flex; justify-content: space-between; align-items: center; gap: 9px; border-bottom: 1px solid var(--stroke); font-size: 13px }
+#vibediff .shortcuts kbd { font-size: 11px; border: 1px solid var(--stroke); padding: 3px 6px; border-radius: 5px; background: var(--soft); color: var(--body) }
+#vibediff .shortcuts p { margin-top: 17px; font-size: 12px }
+@keyframes open-card { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: translateY(0) } }
+@media (max-width: 620px) {
+  #vibediff .dialog { width: calc(100% - 16px); border-radius: 12px }
+  #vibediff .dialog .dialog-top { padding: 7px 11px 7px 17px }
+  #vibediff .dialog .dialog-scroll { padding: 17px 15px }
+  #vibediff .dialog .eyebrow { font-size: 10px; gap: 5px }
+  #vibediff .dialog .stats { font-size: 10px }
+  #vibediff .dialog .lead { font-size: 13px }
+  #vibediff .dialog .overview h1 { font-size: 25px }
+  #vibediff .dialog .modal-actions { gap: 6px }
+  #vibediff .modal-actions :is(.secondary, .primary) { padding-inline: 9px; font-size: 11.5px }
+  #vibediff .arch-tabs { padding-inline: 11px; gap: 10px; justify-content: space-between }
+  #vibediff .arch-tabs button { font-size: 11px; gap: 0; padding-inline: 0; white-space: nowrap }
+  #vibediff .arch-tabs button:not(.source-btn) svg { display: none }
+  #vibediff .arch-tabs .source-btn { margin-left: 0 }
+  #vibediff .mermaid-view { padding: 9px 5px 1px }
+  #vibediff .diagram-caption { padding-inline: 11px; font-size: 10.5px }
+  #vibediff .diagram-caption span { font-size: 10px }
+  #vibediff .depth-list button { gap: 8px; padding: 12px 9px; font-size: 12px }
+  #vibediff .depth-list code { display: block; margin: 3px 0 5px; font-size: 10.5px }
+  #vibediff .depth-list .depth { font-size: 10px; width: 53px }
+}
+@media (max-width: 390px) {
+  #vibediff .arch-tabs { gap: 6px; padding-inline: 7px }
+  #vibediff .arch-tabs button { font-size: 10.5px }
+  #vibediff .arch-tabs .source-btn { display: inline-flex }
+}

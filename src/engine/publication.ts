@@ -1,0 +1,109 @@
+import { randomBytes } from 'node:crypto';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { createServer, type IncomingMessage } from 'node:http';
+import { once } from 'node:events';
+import { join, resolve } from 'node:path';
+import { z } from 'zod';
+import type { ReviewSession, Report, State, ReaderData, Exchange } from './session.ts';
+
+function page(report?: Report, embedded = false) {
+  // A portable Story contains no session key, origin, conversation or network
+  // transport. Source, filenames and model prose can all contain HTML.
+  const template = readFileSync(new URL('story.html', import.meta.url), 'utf8');
+  const boot = JSON.stringify(report ? { report } : { web: true }).replaceAll('<', '\\u003c');
+  return template
+    .replace('<!--BOOT-->', () => boot)
+    .replace('<!--CONNECT-->', report ? "'none'" : "'self'")
+    .replace('<!--HEIGHT-->', embedded ? '880px' : '100dvh')
+    .replace('<!--LAYOUT-->', embedded ? 'embedded' : 'standalone');
+}
+
+export function publish(session: ReviewSession, report: Report, output?: string, embedded = false) {
+  const path = output ? resolve(output) : join(session.directory, embedded ? 'embedded.html' : 'index.html');
+  const html = page(report, embedded);
+  if (output) {
+    // In particular, never replace source code by accident with --out.
+    writeFileSync(path, html, { mode: 0o600, flag: 'wx' });
+  } else {
+    const tmp = path + '.' + randomBytes(8).toString('hex');
+    writeFileSync(tmp, html, { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, path);
+  }
+  return path;
+}
+
+async function body(req: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const data of req) {
+    bytes += data.length;
+    if (bytes > 1024 * 1024) throw new Error('Request too large.');
+    chunks.push(data);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString());
+}
+
+// The CLI can read the same review operations directly or through the
+// harness's MCP server over SSH. No remote HTTP listener is required.
+export type Reader = {
+  data(): ReaderData | Promise<ReaderData>;
+  state(): State | Promise<State>;
+  comment(input: unknown, signal?: AbortSignal): Exchange | Promise<Exchange>;
+  saveProgress(input: unknown): void | Promise<void>;
+};
+export async function serve(session: Reader, port = 0) {
+  await session.data(); // Verify this is a finished review before binding a socket.
+  const root = '/' + randomBytes(24).toString('hex') + '/';
+  const html = page();
+  const closing = new AbortController();
+  let host: string;
+  const server = createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    const json = (value: unknown, status = 200) => {
+      res.statusCode = status;
+      res.end(JSON.stringify(value));
+    };
+    if (req.headers.host !== host || !req.url?.startsWith(root)) return json({ error: 'Not found.' }, 404);
+    const route = req.url.slice(root.length);
+    try {
+      if (req.method === 'GET') {
+        if (route === '') {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          return res.end(html);
+        }
+        if (route === 'data') return json(await session.data());
+        if (route === 'state') return json(await session.state());
+      }
+      if (req.method === 'POST') {
+        if (req.headers.origin !== 'http://' + host || req.headers['content-type'] !== 'application/json') {
+          return json({ error: 'Use the original Story tab.' }, 403);
+        }
+        if (route === 'comment') return json(await session.comment(await body(req), closing.signal));
+        if (route === 'progress') {
+          await session.saveProgress(await body(req));
+          return json({ saved: true });
+        }
+      }
+      json({ error: 'Not found.' }, 404);
+    } catch (err) {
+      const error =
+        err instanceof z.ZodError || err instanceof SyntaxError
+          ? 'Invalid review request.'
+          : err instanceof Error && !('code' in err)
+            ? err.message
+            : 'Could not access the saved review.';
+      json({ error }, 400);
+    }
+  });
+  server.once('close', () => closing.abort());
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (typeof address !== 'object' || !address) throw new Error('Could not open the review listener.');
+  host = '127.0.0.1:' + address.port;
+  return { server, url: 'http://' + host + root };
+}

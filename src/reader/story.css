@@ -1,0 +1,96 @@
+@import '../design.css';
+
+#vibediff .product { overflow-wrap: anywhere }
+#vibediff .product :is(h1,h2) { color: var(--ink) }
+#vibediff .product .story-bar { height: 54px; padding: 0 20px; border-bottom: 1px solid var(--stroke); display: flex; align-items: center; gap: 6px }
+#vibediff .story-bar .brand { flex: none; gap: 8px; margin-right: 9px; font-size: 19px; font-weight: 720 }
+#vibediff .story-bar .context-btn { font-size: 12px; color: var(--body); border-left: 1px solid var(--stroke); padding: 3px 0 3px 14px; gap: 7px; font-weight: 530; flex-shrink: 1; max-width: 36% }
+#vibediff .context-btn > span, #vibediff .story-mobile strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+#vibediff .context-btn:hover, #vibediff .context-btn svg:first-child, #vibediff .product .story-meta button:hover { color: var(--brand) }
+#vibediff .story-bar .plain-btn b { line-height: 18px; padding: 0 6px; background: var(--hover); border-radius: 10px; font-size: 11px; font-weight: 580 }
+#vibediff .story-bar .save-progress { padding: 7px 10px }
+#vibediff .product .story-meta button { gap: 7px; flex-shrink: 1 }
+#vibediff .product .story-meta .meta-link { margin-left: auto; font: 550 12px var(--sans); color: var(--brand) }
+#vibediff .story-mobile span { flex: none }
+#vibediff .product .toc-link[aria-current] { background: var(--tint) }
+#vibediff .product .toc-link .warning:last-child { margin-left:auto }
+#vibediff .product .toc-end { background: var(--soft); position: sticky; bottom: 0 }
+#vibediff .credit { color: var(--quiet); margin-top: 13px; font-size: 12px }
+#vibediff .notice, #vibediff .capture-warning { font-size: 12px; color: var(--warn); padding: 6px 18px; background: var(--caution); display: flex; align-items: center; gap: 8px }
+#vibediff .notice .icon-btn { margin-left:auto }
+#vibediff .capture-warning { margin-top: 12px; border-radius: 6px; padding: 9px 12px }
+#vibediff .product .mermaid-view { background: white; padding: 16px 10px; max-height: 475px; overflow: auto }
+#vibediff .mermaid-view img { display: block; margin: auto; max-width: max(100%, 460px); height: auto }
+#vibediff .product .diagram-caption { flex-wrap: wrap; justify-content: center; gap: 0 4px; padding: 5px 8px; border-top: 1px solid var(--hair) }
+#vibediff .diagram-caption .plain-btn { font: 500 11.5px var(--mono); color: var(--brand); white-space: normal }
+#vibediff .diagram-caption .plain-btn svg { width: 13px; height: 13px }
+#vibediff .product .lead, #vibediff .product .explanation p { white-space: pre-line }
+#vibediff .product .file-category { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--quiet) }
+#vibediff .product .patch-hunk { font-size: 11px; color: var(--quiet); background: var(--soft); padding: 6px 14px; margin: 8px 0 4px; border-block: 1px solid var(--hair) }
+#vibediff .patch-hunk:first-child { margin-top: -6px; border-top: 0 }
+#vibediff .patch .eof { font: 11px var(--mono); align-self: center; color: var(--quiet); margin-right: 8px }
+#vibediff .metadata { margin-top: 14px; padding: 15px; background: var(--soft); border: 1px solid var(--stroke); border-radius: 9px }
+#vibediff .named-tests { margin-top: 16px; border: 1px solid var(--stroke); border-radius: 9px }
+#vibediff .named-tests h3 { padding: 10px 15px; border-bottom: 1px solid var(--stroke); background: var(--soft); border-radius: 9px 9px 0 0; font: 500 11.5px var(--mono); color: var(--quiet) }
+#vibediff .test-case { display: flex; align-items: flex-start; padding: 12px 12px 12px 15px; gap: 6px; position: relative }
+#vibediff .test-case + .test-case { border-top: 1px solid var(--stroke) }
+#vibediff .test-case:hover { background: var(--soft) }
+#vibediff .test-case .test-anchor { gap: 10px; flex: 1; align-items: flex-start; font: 450 13px/1.55 var(--sans); color: var(--body) }
+#vibediff .test-case .test-anchor > svg { margin-top: 2px; color: var(--brand) }
+#vibediff .test-case code { display: block; color: var(--ink); font: 610 12.5px/1.65 var(--mono); margin-bottom: 4px; white-space: pre-wrap }
+#vibediff .test-case button:hover code { color: var(--brand) }
+#vibediff .test-case small { display: block; margin-top: 6px; font: 500 11px/1.5 var(--mono); color: var(--quiet) }
+#vibediff .copy-text label { position: absolute; right: 9px; top: 40px; z-index: 3; background: var(--panel); padding: 10px; border-radius: 6px; border: 1px solid var(--stroke); font-size: 12px; width: min(360px, 90%) }
+#vibediff .copy-text label textarea { font: 12px/1.7 var(--mono) }
+#vibediff .test-search .filter-input { height: 38px; gap: 8px; margin: 0 }
+#vibediff .test-search .filter-input input { height: 100%; font-size: 13px }
+#vibediff .test-search .risk-link, #vibediff .source-info p + p { margin-top: 12px }
+#vibediff .note-summary { display:flex; align-items:center; gap:6px; margin-bottom: 16px }
+#vibediff .note-summary h2 { margin-right:auto }
+#vibediff .notes, #vibediff .raw { position:relative }
+#vibediff .note-row { width: 100%; border-top: 1px solid var(--stroke); gap: 10px; padding: 14px 5px; color: var(--body) }
+#vibediff .note-row:hover { background: var(--soft) }
+#vibediff .note-row > svg { color: var(--brand) }
+#vibediff .note-row > svg:last-child { margin-left: auto }
+#vibediff .note-row b, #vibediff .note-row span span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 5px }
+#vibediff .note-row code { font-size: 11px; color: var(--quiet) }
+#vibediff .source-info dl { display: grid; grid-template-columns:auto 1fr; background: var(--soft); border-radius: 8px; padding: 16px; gap: 10px 18px; font-size: 12px }
+#vibediff .source-info dt { color: var(--quiet) }
+#vibediff .source-info dd { margin: 0 }
+#vibediff .source-info dd button { color: var(--brand); gap: 4px }
+#vibediff .resume-elsewhere { margin-top: 18px }
+#vibediff .resume-elsewhere > div { position: relative; display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 7px 8px 7px 12px; background: var(--soft); margin-top: 8px; border-radius: 6px; font-size: 12px }
+#vibediff .resume-elsewhere .copy-text label { top: auto; bottom: 100% }
+#vibediff .risk-detail .eyebrow { margin-bottom: 14px }
+#vibediff .risk-detail h3 { margin: 18px 0 3px }
+#vibediff .risk-detail p { margin-top: 6px; font-size: 14px }
+#vibediff .risk-detail .anchor { width: 100%; margin-top: 15px; align-items: flex-start; flex-direction: column; gap: 9px; background: var(--soft); border-radius: 8px; padding: 13px; color: var(--brand); font: 520 12px var(--mono) }
+#vibediff .anchor code { color: var(--ink); white-space: pre-wrap }
+#vibediff .product .modal-raw { width: min(1100px, calc(100% - 24px)) }
+#vibediff .raw .copy-text { float:right }
+#vibediff .raw pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.7 var(--mono) }
+#vibediff .startup { margin: auto; padding: 40px; max-width: 600px }
+#vibediff .startup p { margin: 10px 0 }
+#vibediff[data-fullscreen=true] .lucide-maximize-2, #vibediff:not([data-fullscreen=true]) .lucide-minimize-2 { display: none }
+#vibediff[data-theme=dark] .mermaid-view { filter: invert(92%) hue-rotate(180deg) }
+@media (max-width: 850px) {
+  #vibediff .product .story-bar { padding: 0 13px; height: 48px; gap: 4px }
+  #vibediff .story-bar .save-progress span, #vibediff .story-bar .keyboard { display: none }
+  #vibediff .story-bar .plain-btn, #vibediff .story-bar .save-progress { padding: 6px; gap: 4px }
+}
+@media (max-width: 600px) {
+  #vibediff .story-bar .brand span, #vibediff .story-bar .plain-btn span { display: none }
+  #vibediff .story-bar .brand { margin-right: 0 }
+  #vibediff .story-bar .context-btn { padding-left: 3px; border: none; gap: 4px; font-size: 11px }
+  #vibediff .product .story-bar { padding-inline: 9px; gap: 2px }
+  #vibediff .product .arch-tabs { gap: 6px; padding-inline: 9px; overflow-x: auto }
+  #vibediff .product .story-meta .meta-link { font-size: 11px; margin-left: 0 }
+  #vibediff .test-case { padding: 11px 7px 11px 10px }
+  #vibediff .test-case .test-anchor { gap: 7px; font-size: 12.5px }
+  #vibediff .test-case code { font-size: 12px }
+  #vibediff .mermaid-view img { max-width: max(100%, 335px) }
+}
+#vibediff .product .chapter-number { white-space: nowrap }
+@media (prefers-color-scheme: dark) {
+  #vibediff.embedded .mermaid-view { filter: invert(92%) hue-rotate(180deg) }
+}

@@ -1,0 +1,2 @@
+# The sample review hashes the raw patch. A blank context row is a single space.
+sample/paging.diff text eol=lf whitespace=-blank-at-eol

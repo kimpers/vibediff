@@ -1,0 +1,67 @@
+diff --git c/src/gallery.ts i/src/gallery.ts
+index 43d7be3..e31cc4d 100644
+--- c/src/gallery.ts
++++ i/src/gallery.ts
+@@ -1,5 +1,8 @@
+ import { page } from './page.ts';
+ 
+-export function gallery(all: string[], start = 0) {
+-  return page(all, start, 2);
++const size = 2;
++
++export function gallery(read: (start: number, count: number) => string[], start = 0) {
++  const window = read(start, size + 1);
++  return page(window, start, size);
+ }
+diff --git c/src/page.ts i/src/page.ts
+index ca5f2f8..2bad142 100644
+--- c/src/page.ts
++++ i/src/page.ts
+@@ -1,9 +1,8 @@
+ export type Page = { items: string[]; next: number | null };
+ 
+-export function page(all: string[], start: number, size: number): Page {
+-  const end = start + size;
++export function page(window: string[], start: number, size: number): Page {
+   return {
+-    items: all.slice(start, end),
+-    next: end < all.length ? end : null,
++    items: window.slice(0, size),
++    next: window.length >= size ? start + size : null,
+   };
+ }
+diff --git c/test/fixture.ts i/test/fixture.ts
+new file mode 100644
+index 0000000..06a7894
+--- /dev/null
++++ i/test/fixture.ts
+@@ -0,0 +1,3 @@
++export function source(...ids: string[]) {
++  return (start: number, count: number) => ids.slice(start, start + count);
++}
+diff --git c/test/gallery.test.ts i/test/gallery.test.ts
+new file mode 100644
+index 0000000..dc06a4d
+--- /dev/null
++++ i/test/gallery.test.ts
+@@ -0,0 +1,20 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { gallery } from '../src/gallery.ts';
++import { source } from './fixture.ts';
++
++test('it_renders_all_items', () => {
++  const read = source('owl', 'fox', 'bee');
++  const first = gallery(read);
++  const last = gallery(read, first.next!);
++  assert.deepEqual([...first.items, ...last.items], ['owl', 'fox', 'bee']);
++});
++
++test('it_keeps_the_lookahead_for_the_next_page', () => {
++  const first = gallery(source('owl', 'fox', 'bee'));
++  assert.deepEqual(first, { items: ['owl', 'fox'], next: 2 });
++});
++
++test('it_stops_after_a_short_page', () => {
++  assert.equal(gallery(source('owl')).next, null);
++});
