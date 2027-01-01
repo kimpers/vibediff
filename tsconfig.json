@@ -11,9 +11,9 @@
     "skipLibCheck": true,
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
-    "types": ["node"],
+    "types": ["bun"],
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "tests", "playwright.config.ts"]
+  "include": ["src", "scripts", "tests", "playwright.config.ts"]
 }

@@ -381,7 +381,7 @@ test('the inline card keeps host approval and hands the same discussion to the T
 }) => {
   const { session } = h.finish(true);
   const client = new Client({ name: 't3-host-fixture', version: '1' });
-  const transport = new StdioClientTransport({ command: process.execPath, args: [cli, 'mcp'], env: h.env });
+  const transport = new StdioClientTransport({ command: cli, args: ['mcp'], env: h.env });
   try {
     await client.connect(transport);
     const { tools } = await client.listTools();
@@ -586,7 +586,7 @@ test('an inline review queues across files, keeps edits after a decline and send
   const client = new Client({ name: 't3-batch-fixture', version: '1' });
   try {
     const { session } = h.finish(true);
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, 'mcp'], env: h.env }));
+    await client.connect(new StdioClientTransport({ command: cli, args: ['mcp'], env: h.env }));
     const { contents } = await client.readResource({ uri: 'ui://vibediff/story.html' });
     if (!('text' in contents[0])) throw new Error('Missing Story HTML');
     const writes: string[] = [];
@@ -685,7 +685,7 @@ test('review since last pass highlights revised lines and reveals hidden evidenc
 if (process.env.VIBEDIFF_TEST_ENGINES)
   test('sem and diffr preserve staged evidence and comment lines in the inline card', async ({ page, h }) => {
     const { sem, diffr } = await engines();
-    if (!sem || !diffr) throw new Error('Install the pinned tools with node dist/cli.mjs engines --install');
+    if (!sem || !diffr) throw new Error('Install the pinned tools with ./dist/vibediff engines --install');
     Object.assign(h.env, { VIBEDIFF_SEM: sem.path, VIBEDIFF_DIFFR: diffr.path });
     const repo = join(h.cwd, 'repo');
     mkdirSync(repo);
@@ -779,9 +779,7 @@ test('it_handles_absence', () => {
 
     const client = new Client({ name: 'engine-host-fixture', version: '1' });
     try {
-      await client.connect(
-        new StdioClientTransport({ command: process.execPath, args: [cli, 'mcp'], env: h.env })
-      );
+      await client.connect(new StdioClientTransport({ command: cli, args: ['mcp'], env: h.env }));
       const summary = await client.callTool({ name: 'vibediff_open', arguments: { session } });
       const { contents } = await client.readResource({ uri: 'ui://vibediff/story.html' });
       if (!('text' in contents[0])) throw new Error('Missing Story HTML');

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
-export const cli = resolve('dist/cli.mjs');
+export const cli = resolve('dist/vibediff');
 export const source = resolve('sample/paging.diff');
 export const example = resolve('sample/paging.review.json');
 
@@ -111,9 +111,7 @@ if (event.name==='t3') {
     );
   }
   function run(...args: string[]) {
-    return JSON.parse(
-      execFileSync(process.execPath, [cli, '--json', ...args], { env, cwd, encoding: 'utf8', stdio: 'pipe' })
-    );
+    return JSON.parse(execFileSync(cli, ['--json', ...args], { env, cwd, encoding: 'utf8', stdio: 'pipe' }));
   }
   function finish(connected: boolean) {
     const prepared = run('prepare', '--patch', source, ...(connected ? ['--connect'] : []));
@@ -121,7 +119,7 @@ if (event.name==='t3') {
     return run('finish', prepared.session);
   }
   async function serve(session: string, ...options: string[]) {
-    const child = spawn(process.execPath, [cli, 'serve', session, '--json', ...options], {
+    const child = spawn(cli, ['serve', session, '--json', ...options], {
       env,
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],

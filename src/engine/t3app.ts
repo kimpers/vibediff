@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import story from '../../dist/app.html' with { type: 'text' };
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
@@ -30,7 +30,7 @@ export async function startApp(version: string) {
       {
         uri: resourceUri,
         mimeType: RESOURCE_MIME_TYPE,
-        text: readFileSync(new URL('app.html', import.meta.url), 'utf8'),
+        text: story,
         _meta: {
           ui: {
             prefersBorder: false,

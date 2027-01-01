@@ -4,9 +4,9 @@ import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const state = mkdtempSync(resolve(tmpdir(), 'vibediff-example-'));
-const cli = (...args) =>
+const cli = (...args: string[]) =>
   JSON.parse(
-    execFileSync(process.execPath, ['dist/cli.mjs', '--json', ...args], {
+    execFileSync('dist/vibediff', ['--json', ...args], {
       env: { ...process.env, T3CODE_THREAD_ID: undefined, XDG_STATE_HOME: state },
       encoding: 'utf8',
     })

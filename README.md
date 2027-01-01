@@ -19,15 +19,15 @@ Install the latest VibeDiff release for all my T3 projects using https://github.
 
 **For the T3 agent**, run the installer below on the harness, then `"$HOME/.local/bin/vibediff" doctor --json`. Follow [Setup and updates](skills/vibediff/SKILL.md#setup-and-updates) in the installed `~/.agents/skills/vibediff/SKILL.md` to register and verify the environment-wide MCP server.
 
-**From a terminal** on macOS or Linux with Node.js 22.18+, curl and tar, run the same installer.
+**From a terminal** on macOS or Linux (glibc), x64 or arm64, run the same installer. It uses `curl`, `tar` and either `sha256sum` or `shasum`. The CLI includes its runtime, so you can use it without installing Node.js or Bun.
 
 ```sh
-curl -fsSL https://github.com/kimpers/vibediff/releases/latest/download/install.mjs | node
+curl -fsSL https://github.com/kimpers/vibediff/releases/latest/download/install.sh | sh
 ```
 
-The [installer](scripts/install-local.mjs) verifies the release and installs the CLI and skill. Starting in 0.4 it also installs [sem and diffr](docs/usage.md#semantic-and-structural-diffs) on the harness. Put `~/.local/bin` on your `PATH`. To enable inline reviews after a terminal install, send `$vibediff setup` in T3. Local reviews use Git. PRs require an authenticated `gh` CLI.
+The [installer](https://github.com/kimpers/vibediff/releases/latest/download/install.sh) verifies the download, installs the CLI and skill, and sets up [sem and diffr](docs/usage.md#semantic-and-structural-diffs) on the harness. Put `~/.local/bin` on your `PATH`. To enable inline reviews after a terminal install, send `$vibediff setup` in T3. Local reviews use Git. PRs require an authenticated `gh` CLI.
 
-Update with `$vibediff update` in T3 or `vibediff update` in a terminal. When upgrading from 0.3, run `vibediff engines --install` once after the update. For earlier versions, repeat setup. Saved reviews stay in place.
+**Upgrading from 0.4 or earlier?** Run setup once on each machine to switch from the Node package to the standalone CLI. Saved reviews, discussions and progress stay in place. After that, use `$vibediff update` in T3 or `vibediff update` in a terminal.
 
 ## Start in T3
 
@@ -70,14 +70,15 @@ Any agent with shell and file access can use [the same two commands](docs/usage.
 
 ## Try the example
 
-From a checkout, run `npm ci` and `npm run example`. Open `dist/example.html` and follow **A full final page** to line 6. The example uses a [saved review](sample/paging.review.json) and [runs both sides](sample/replay-paging.mjs) of the [pagination patch](sample/paging.diff) locally. It needs no model or T3 account.
+From a checkout with [Bun](https://bun.com/) 1.5.0, run `bun install --frozen-lockfile` and `bun run example`. Open `dist/example.html` and follow **A full final page** to line 6. The example uses a [saved review](sample/paging.review.json) and [runs both sides](sample/replay-paging.mjs) of the [pagination patch](sample/paging.diff) locally. It needs no model or T3 account.
 
 ## Development
 
-After `npm ci`, install OpenSSH and Chromium (or run `npx playwright install chromium`). Run `npm test` for type checks, builds, isolated integration tests and browser tests. GitHub, T3 and Codex use local stand-ins. Run `npm run test:package` to check the installer and upgrades in temporary homes. `npm run install:local` installs your checkout.
+Use Bun 1.5.0 (`mise install` reads `.tool-versions`). Run `bun install --frozen-lockfile` once, then `bun run dev --staged --json` to review staged changes directly from TypeScript. This refreshes the HTML readers. For CLI-only edits you can then run `bun src/engine/cli.ts --staged --json`.
 
-To exercise both real analysis tools in an inline T3 fixture, run `node dist/cli.mjs engines --install` after building, then `npm run test:engines`.
-
-For a quick edit loop with Bun 1.5, use `bun check --no-script` and, after building, `bun test ./tests/*.test.mjs`. Rebuild when changing the CLI or reader. The installer and distributed CLI use Node. Both Story views are bundled once at build time.
+- `bun check` type-checks the project. `bun run build` creates `dist/vibediff` with both readers and the skill embedded. `bun run install:local` installs your checkout.
+- `bun test` builds the CLI and runs the engine, installer, upgrade and OpenSSH tests. GitHub, T3 and Codex use local stand-ins.
+- `bun run test` includes type checking and browser tests. Install Chromium or run `bun --bun playwright install chromium` first.
+- To exercise both real analysis tools in the inline T3 fixture, run `./dist/vibediff engines --install` after building, then `bun run test:engines`.
 
 See the [guide](docs/usage.md) for sources, reviewer options, remote access, privacy and recovery.

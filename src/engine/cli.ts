@@ -1,16 +1,15 @@
 import { parseArgs } from 'node:util';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fork, spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { z } from 'zod';
+import { version } from '../../package.json';
 import { ReviewSession } from './session.ts';
 import { generate } from './reviewer.ts';
 import { serve } from './publication.ts';
-import { engines } from './engines.ts';
+import { engineStatus } from './engines.ts';
 
-declare const __VERSION__: string;
-const version = __VERSION__;
 const usage = `VibeDiff ${version} · Story code reviews
 
 In T3, ask $vibediff to review your changes or a GitHub PR.
@@ -25,6 +24,7 @@ In T3, ask $vibediff to review your changes or a GitHub PR.
 In a terminal
   vibediff [review] [source] [reviewer] [--connect] [--open] [--out FILE]
   vibediff serve SESSION [--ssh HOST] [--port N] [--open]
+  vibediff install                        Install this release and its skill for this user
   vibediff update [--check]               Install the latest release or only check
   vibediff doctor                         Check this installation and show T3 setup
   vibediff engines [--install]             Check or install sem and diffr on this harness
@@ -85,10 +85,10 @@ async function open(url: string) {
 // target over IPC only after it is listening, without leaving a URL in a log.
 const previewChild = process.env.VIBEDIFF_PREVIEW_CHILD === '1' && process.send?.bind(process);
 async function launchPreview(session: string, json?: boolean) {
-  const child = fork(new URL(import.meta.url), ['preview', session], {
+  const entry = Bun.isStandaloneExecutable ? [] : [Bun.main];
+  const child = spawn(process.execPath, [...entry, 'preview', session], {
     detached: true,
-    stdio: 'ignore',
-    execArgv: [],
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     env: { ...process.env, VIBEDIFF_PREVIEW_CHILD: '1' },
   });
   try {
@@ -120,6 +120,7 @@ async function main() {
       callers: bool,
       'no-engines': bool,
       install: bool,
+      digest: string,
       since: string,
       staged: bool,
       untracked: bool,
@@ -179,6 +180,7 @@ async function main() {
     verify: ['scenario', 'json'],
     export: dest,
     mcp: [],
+    install: ['json', 'digest'],
     update: ['check', 'json'],
     doctor: ['json'],
     engines: ['install', 'json'],
@@ -190,27 +192,9 @@ async function main() {
   const bad = Object.keys(v).find(key => !options[command].includes(key));
   if (bad || (paths.length && !['prepare', 'review', 'verify'].includes(command)))
     throw new Error((bad ? '--' + bad : 'Paths') + ' cannot be used with ' + command + '.');
-  if (command === 'engines') {
-    const tools = await engines(v.install);
-    const fallback = process.env.VIBEDIFF_ENGINES === 'off' ? 'Disabled' : 'Unavailable';
-    return output({ sem: tools.sem?.version ?? fallback, diffr: tools.diffr?.version ?? fallback }, v.json);
-  }
-  if (command === 'update' || command === 'doctor') {
-    const installer = fileURLToPath(new URL('../scripts/install-local.mjs', import.meta.url));
-    const result = spawnSync(
-      process.execPath,
-      [
-        installer,
-        ...(command === 'doctor' ? ['--doctor'] : []),
-        ...(v.check ? ['--check'] : []),
-        ...(v.json ? ['--json'] : []),
-      ],
-      { stdio: 'inherit' }
-    );
-    if (result.error) throw result.error;
-    process.exitCode = result.status ?? 1;
-    return;
-  }
+  if (command === 'engines') return output(await engineStatus(v.install), v.json);
+  if (command === 'install' || command === 'update' || command === 'doctor')
+    return (await import('./installation.ts')).installation(command, v);
   if (command === 'mcp') return (await import('./t3app.ts')).startApp(version);
   if (command === 'preview' && !previewChild) return launchPreview(args[1], v.json);
   if (v.model && v['review-thread']) throw new Error('Choose one review generator.');

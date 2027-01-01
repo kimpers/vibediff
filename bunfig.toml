@@ -1,0 +1,10 @@
+[test]
+# Integration tests launch the same standalone executable as T3.
+preload = ["./scripts/build.ts"]
+pathIgnorePatterns = ["**/*.spec.ts"]
+
+[fmt]
+printWidth = 110
+singleQuote = true
+trailingComma = "es5"
+arrowParens = "avoid"

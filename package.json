@@ -1,21 +1,20 @@
 {
   "name": "vibediff",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "check": "tsc --noEmit",
-    "test": "npm run check && npm run build && node --test tests/*.test.mjs && playwright test",
-    "test:engines": "npm run build && VIBEDIFF_TEST_ENGINES=1 playwright test --grep 'sem and diffr'",
-    "prepack": "npm run build",
-    "example": "npm run build && node scripts/example.mjs",
-    "package": "npm run build && npm pack --ignore-scripts --pack-destination dist",
-    "test:package": "npm run package && node --test tests/installation.mjs",
-    "install:local": "npm run package && node scripts/install-local.mjs --local"
+    "dev": "bun scripts/build.ts --readers && bun src/engine/cli.ts",
+    "build": "bun scripts/build.ts",
+    "test": "bun check && bun test && bun --bun playwright test",
+    "test:engines": "bun run build && VIBEDIFF_TEST_ENGINES=1 bun --bun playwright test --grep 'sem and diffr'",
+    "example": "bun run build && bun scripts/example.ts",
+    "package": "bun scripts/build.ts --release",
+    "install:local": "bun run build && ./dist/vibediff install"
   },
   "engines": {
-    "node": ">=22.18"
+    "bun": ">=1.5.0"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "1.7.5",
@@ -30,27 +29,12 @@
     "@fontsource-variable/jetbrains-mono": "6.0.2",
     "@fontsource-variable/newsreader": "6.0.3",
     "@playwright/test": "1.66.1",
-    "@types/node": "26.6.12",
+    "@types/bun": "1.5.0",
     "@types/prismjs": "1.26.6",
-    "esbuild": "0.28.2",
     "lucide-preact": "1.98.0",
     "preact": "11.3.0",
     "prismjs": "1.30.0",
-    "ssh2": "2.0.0",
-    "typescript": "7.1.2"
+    "ssh2": "2.0.0"
   },
-  "description": "Review agent-written changes in T3 Code or a local browser",
-  "files": [
-    "dist/cli.mjs",
-    "dist/story.html",
-    "dist/app.html",
-    "dist/THIRD_PARTY_NOTICES.txt",
-    "scripts/install-local.mjs",
-    "skills/vibediff",
-    "docs/usage.md",
-    "assets/icon.svg"
-  ],
-  "bin": {
-    "vibediff": "dist/cli.mjs"
-  }
+  "description": "Review agent-written changes in T3 Code or a local browser"
 }

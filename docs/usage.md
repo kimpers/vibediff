@@ -39,12 +39,12 @@ The installer and updater fetch pinned CLI archives for sem 0.30.1 and diffr 0.1
 
 A **Before** and **After** pair starts as a prediction. Follow the assertion links to see which cases the tests cover. To measure the behavior, expand **Verify scenario** and choose a trusted runner.
 
-Try the [pagination example](../sample/paging.review.json) from a checkout with the CLI installed. Replace `SESSION` with the ID from the first command.
+Try the [pagination example](../sample/paging.review.json) from a checkout with the CLI installed. This example runner uses Bun. Replace `SESSION` with the ID from the first command.
 
 ```sh
 vibediff prepare --patch sample/paging.diff --json
 vibediff finish SESSION --analysis sample/paging.review.json
-vibediff verify SESSION --scenario 1 -- node sample/replay-paging.mjs
+vibediff verify SESSION --scenario 1 -- bun sample/replay-paging.mjs
 vibediff export SESSION --open
 ```
 
@@ -148,8 +148,9 @@ The local reader binds to `127.0.0.1`. Keep its random URL private. Use `--port 
 
 ## Installation and recovery
 
-- **Check the installation.** `vibediff doctor --json` checks the CLI, launcher and skill offline. Its `mcp` field gives the T3 command and arguments. Run `$vibediff setup` in T3 to verify registration. Start a new session if tools are cached.
-- **Update.** `vibediff update --check` reads release metadata only. `vibediff update` verifies the archive against GitHub’s SHA-256 digest and tests the staged CLI before replacing `~/.local/share/vibediff`. If you move the Node executable or upgrade from before 0.3, repeat [setup](../README.md#setup). You can inspect `install.mjs` in the [latest release](https://github.com/kimpers/vibediff/releases/latest).
+- **Migrate from Node.** For versions before 0.5, repeat [setup](../README.md#setup) once. The old updater expects a different package format. The new installer recognizes earlier VibeDiff links, keeps the MCP command at `~/.local/bin/vibediff mcp` and leaves review data alone. Restart any T3 session using a cached server.
+- **Check the installation.** `vibediff doctor --json` checks the executable, links, optional tools and installed skill offline. Its `mcp` field gives the T3 command and arguments. Run `$vibediff setup` in T3 to verify registration.
+- **Update.** `vibediff update --check` downloads only release metadata. `vibediff update` verifies the platform archive against GitHub’s SHA-256 digest and tests the staged executable before switching `~/.local/share/vibediff/app`. You can inspect `install.sh` in the [latest release](https://github.com/kimpers/vibediff/releases/latest).
 - **Repair a draft.** Correct `review.json` against `request.md` and run `vibediff finish SESSION` again. A validation error needs no new model turn. To use a different completed draft, add `--analysis FILE`.
 - **Recover a discussion.** Use **Reconnect** after a failed read or **Save progress** after a failed save. Check T3 for pending requests. Closing the reader can stop it waiting for an answer while T3 continues the turn.
 
@@ -162,4 +163,8 @@ The local reader binds to `127.0.0.1`. Keep its random URL private. Use `--port 
 
 ## Release a version
 
-From a clean release commit, check the version in `package.json` and its lockfile. Run `npm ci`, `npm test`, `npm run test:engines` with the pinned tools and `npm run test:package`. Inspect the archive and installer. Attach `dist/install.mjs` and `dist/vibediff-X.Y.Z.tgz` together to a stable GitHub release tagged `vX.Y.Z`. Verify both asset digests and test [public setup](../README.md#setup) in an empty home directory.
+Use the Bun version pinned in `package.json` and `.tool-versions`. When changing Bun, update `@types/bun` and the matching [runtime license](https://github.com/oven-sh/bun/blob/bun-v1.5.0/LICENSE.md) under `licenses/`. From a clean release commit, run `bun install --frozen-lockfile`, `bun run test` and `bun run test:engines` with the pinned tools.
+
+Run `bun run package`. It cross-compiles for Linux and macOS on x64 and arm64. The Mac builds use ad hoc signatures. The Intel build needs a fresh signature after bundling. On macOS the build uses `codesign`. On Linux it downloads a checksum-pinned [rcodesign](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0) into the temporary build directory.
+
+Each archive contains only `vibediff` and `THIRD_PARTY_NOTICES.txt`. Inspect the archives and verify the four SHA-256 digests in the generated installer. Attach `dist/release/install.sh` and the four `dist/release/vibediff-*.tar.gz` archives to the same GitHub release tagged `vX.Y.Z`. Verify the uploaded digests, then test [public setup](../README.md#setup) and `vibediff update --check` in an empty home.

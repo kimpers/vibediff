@@ -1,16 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
+import template from '../../dist/story.html' with { type: 'text' };
 import { patchImpact } from './impact.ts';
 import type { ReviewSession, Report, State, ReaderData, Exchange, Progress } from './session.ts';
 
 function page(report?: Report, embedded = false) {
   // A portable Story contains no session key, origin, conversation or network
   // transport. Source, filenames and model prose can all contain HTML.
-  const template = readFileSync(new URL('story.html', import.meta.url), 'utf8');
   if (report?.impact?.extended) report = { ...report, impact: patchImpact(report.files) };
   const boot = JSON.stringify(report ? { report } : { web: true }).replaceAll('<', '\\u003c');
   return template

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setDefaultTimeout } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { compare } from '../src/engine/pass.ts';
@@ -7,6 +8,7 @@ import { validateReview, walkthrough } from '../src/engine/review.ts';
 import { capture } from '../src/engine/snapshot.ts';
 import { example, harness, source } from './harness.ts';
 
+setDefaultTimeout(30_000);
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 
 test('a second pass preserves matched discussions, rechecks findings and never treats a removed line as fixed', async t => {

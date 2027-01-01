@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setDefaultTimeout } from 'bun:test';
 import { mkdtempSync, rmSync, mkdirSync, renameSync, unlinkSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { capture } from '../src/engine/snapshot.ts';
 import { gitFixture, harness } from './harness.ts';
+
+setDefaultTimeout(30_000);
 
 function checkout(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'vd-git-'));

@@ -1,10 +1,10 @@
 import { App } from '@modelcontextprotocol/ext-apps';
+import { version } from '../../package.json';
 import { display, failure } from './bridge';
 import type { Exchange } from '../engine/session';
 
-declare const __VERSION__: string;
 const app = new App(
-  { name: 'VibeDiff', version: __VERSION__ },
+  { name: 'VibeDiff', version },
   {
     availableDisplayModes: ['inline', 'fullscreen'],
   },

@@ -1,5 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, sep } from 'node:path';
@@ -31,7 +29,10 @@ const releases = {
         'aarch64-unknown-linux-gnu',
         'c5d18294838a4d849563d5305e05a614a6494a9a8ccce9ff7d88d8353658d808',
       ],
-      'darwin-x64': ['x86_64-apple-darwin', '02fdddd50ec745335811d77e0890c84847c64d4cbc01bbc889c8b9ee6006d9d7'],
+      'darwin-x64': [
+        'x86_64-apple-darwin',
+        '02fdddd50ec745335811d77e0890c84847c64d4cbc01bbc889c8b9ee6006d9d7',
+      ],
       'darwin-arm64': [
         'aarch64-apple-darwin',
         '574516b95ca7894d837d24ad29e8280b883376524db66d3b104b33abf0d49c7d',
@@ -93,7 +94,9 @@ export async function isolated<T>(use: (options: { cwd: string; env: NodeJS.Proc
 
 async function version(name: Name, path: string) {
   if (!isAbsolute(path) || !statSync(path, { throwIfNoEntry: false })?.isFile()) return;
-  const output = await isolated(options => run(path, ['--version'], { ...options, limit: 2048, timeout: 3000 }));
+  const output = await isolated(options =>
+    run(path, ['--version'], { ...options, limit: 2048, timeout: 3000 })
+  );
   // In particular, GNU Parallel's unrelated "sem" must never receive a patch.
   return new RegExp('^' + name + ' (\\d+\\.\\d+\\.\\d+)$').exec(output.trim())?.[1];
 }
@@ -105,19 +108,16 @@ async function download(name: Name) {
   const [suffix, digest] = target;
   const response = await fetch(release.url + suffix + '.tar.gz', { signal: AbortSignal.timeout(90_000) });
   if (!response.ok) throw new Error('Download failed');
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('Checksum mismatch');
-  const binary = execFileSync('tar', ['-xzOf', '-', name], {
-    input: bytes,
-    maxBuffer: 160_000_000,
-    timeout: 15000,
-    stdio: 'pipe',
-  });
+  const bytes = await response.arrayBuffer();
+  if (new Bun.CryptoHasher('sha256').update(bytes).digest('hex') !== digest)
+    throw new Error('Checksum mismatch');
+  const binary = (await new Bun.Archive(bytes).files(name)).get(name);
+  if (!binary || binary.size > 160_000_000) throw new Error('Unexpected engine archive');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const tmp = mkdtempSync(join(directory, '.install-'));
   try {
     const path = join(tmp, name);
-    writeFileSync(path, binary, { mode: 0o700, flag: 'wx' });
+    writeFileSync(path, await binary.bytes(), { mode: 0o700, flag: 'wx' });
     if ((await version(name, path)) !== release.version) throw new Error('Unexpected engine version');
     renameSync(path, managed(name));
   } finally {
@@ -156,6 +156,19 @@ async function locate(name: Name, install: boolean, checkout: string) {
 
 export async function engines(install = false, checkout = process.cwd()) {
   if (process.env.VIBEDIFF_ENGINES === 'off') return {};
-  const [sem, diffr] = await Promise.all([locate('sem', install, checkout), locate('diffr', install, checkout)]);
-  return { sem, diffr };
+  const [sem, diffr] = await Promise.allSettled([
+    locate('sem', install, checkout),
+    locate('diffr', install, checkout),
+  ]);
+  // An installer can recheck availability after a failed download. Let the
+  // other tool finish first so the report always includes its final state.
+  if (sem.status === 'rejected') throw sem.reason;
+  if (diffr.status === 'rejected') throw diffr.reason;
+  return { sem: sem.value, diffr: diffr.value };
+}
+
+export async function engineStatus(install = false) {
+  const found = await engines(install);
+  const fallback = process.env.VIBEDIFF_ENGINES === 'off' ? 'Disabled' : 'Unavailable';
+  return { sem: found.sem?.version ?? fallback, diffr: found.diffr?.version ?? fallback };
 }

@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
+import { setDefaultTimeout } from 'bun:test';
 import { zipSync, strToU8 } from 'fflate';
 import { copyFileSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { validateReview } from '../src/engine/review.ts';
 import { capture } from '../src/engine/snapshot.ts';
 import { cli, example, harness, source } from './harness.ts';
+
+setDefaultTimeout(30_000);
 
 test('an explanation cannot quietly omit a file or test, cite another revision, or invent evidence', async () => {
   const snapshot = await capture({ cwd: process.cwd(), patch: source });
@@ -132,8 +135,8 @@ test('two probes can execute together and both observations reach the saved and 
   const runs = Promise.all(
     ['1', '2'].map(n =>
       promisify(execFile)(
-        process.execPath,
-        [cli, 'verify', session, '--scenario', n, '--', process.execPath, '-e', runner],
+        cli,
+        ['verify', session, '--scenario', n, '--', process.execPath, '-e', runner],
         { cwd: h.cwd, env: h.env }
       )
     )
