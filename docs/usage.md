@@ -16,11 +16,24 @@ The agent summarizes the original requirements from the conversation. Terminal u
 
 Open **Intent vs. implementation** to check the evidence for each goal, assumption or unexpected change. Follow the links to implementation lines and test assertions. **Module depth** explains how much complexity each interface hides from its callers. **Mermaid source** shows how the reviewer connected the modules.
 
-**Explore callers** shows likely callers, types and tests. Select a function above the diff or the branch icon beside its declaration. Matches use names and can miss aliases or match an unrelated symbol. The reader reports the scope, with up to 80 changed functions and eight references per kind.
+### Semantic and structural diffs
 
-- With `--callers`, Git searches the tracked working tree, index or selected commit, including files outside the diff paths. Omit the flag to limit the search to the patch.
+On a Git or GitHub review, expand **changed symbols** above a diff to see the functions, methods and other declarations that [sem](https://github.com/Ataraxy-Labs/sem) matched. Select one to jump to an edited line. Renames show both spellings. Check the code even when the structure looks unchanged.
+
+[diffr](https://dev.fast/blog/diffr/) adds file tags and highlights changed tokens within a line. **Fold** collapses eligible regions, including test bodies. Expand an individual block or use **Unfold** to restore the whole diff. Critical changes start fully expanded. Findings, comments, drafts and revised lines remain visible. Both layouts keep the original Git lines for selections.
+
+**Explore callers** opens from a function above the diff or the branch icon beside its declaration. With `--callers`, sem can follow aliased imports and show a path from a test through intermediate functions. **Static calls** diagrams link changed declarations across files. These are inferred relationships. A reachable test might still miss the behavior under review. **Possible matches** and related types use names. Name matching also works without a graph, but may miss aliases or match unrelated symbols.
+
+- With `--callers`, Git searches the tracked working tree, index or selected commit, including files outside the diff paths. For a graph, VibeDiff reads up to 24 MB of Git search output and 1,500 additional files. Larger repositories fall back to a targeted name search and a graph of the available complete files. The inspector reports scope, with up to 80 changed functions and eight results per kind.
 - For GitHub, search uses the pinned head. With more than six eligible files, a complete tree up to 48 MB and at most 24 MB of eligible source, VibeDiff tries a ZIP up to 16 MB in memory. Otherwise, or on failure, it samples up to 24 blobs, preferring nearby modules and tests. These reads skip files over 256 KB.
-- Only the card and private reader (`vibediff serve SESSION --open`) include the extra excerpts. Raw patches, portable files and model requests contain patch context only.
+- Only the card and private reader (`vibediff serve SESSION --open`) include extra caller excerpts and test paths. Portable files and review requests can include changed declarations, tags and links between changed functions. Omit `--callers` to limit caller search to visible patch lines.
+
+**Source & connection** shows the engine versions and how many eligible files were supplied. VibeDiff reconstructs both sides of changed files from the patch and a pinned Git blob or PR head. Engine input is bounded to 128 files, 48 extra context reads and 12 MB combined. Story shows up to 80 changed symbols per file, 800 per review and 12 cross-file call links. Standalone patches (`--patch`), unsupported files and unavailable tools fall back to the original diff. Use `--no-engines` for line diffs and name matching. A follow-up that reuses this source keeps the setting.
+
+The installer and updater fetch pinned CLI archives for sem 0.30.1 and diffr 0.1.27 on macOS and Linux (x64 or arm64), verify their SHA-256 digests and store the executables under `~/.local/share/vibediff/engines`. Only the harness needs them. Capture runs the tools locally in temporary directories and never installs them.
+
+- `vibediff engines` checks availability offline. `vibediff engines --install` retries missing downloads. The core review still works if installation fails.
+- Set `VIBEDIFF_ENGINES=off` in the install or review environment to skip both tools. For an existing installation, the pinned versions on `PATH` also work. To use a different compatible build, set `VIBEDIFF_SEM` or `VIBEDIFF_DIFFR` to a trusted absolute executable path.
 
 ### Verify a behavior change
 
@@ -149,4 +162,4 @@ The local reader binds to `127.0.0.1`. Keep its random URL private. Use `--port 
 
 ## Release a version
 
-From a clean release commit, check the version in `package.json` and its lockfile. Run `npm ci`, `npm test` and `npm run test:package`. Inspect the archive and installer. Attach `dist/install.mjs` and `dist/vibediff-X.Y.Z.tgz` together to a stable GitHub release tagged `vX.Y.Z`. Verify both asset digests and test [public setup](../README.md#setup) in an empty home directory.
+From a clean release commit, check the version in `package.json` and its lockfile. Run `npm ci`, `npm test`, `npm run test:engines` with the pinned tools and `npm run test:package`. Inspect the archive and installer. Attach `dist/install.mjs` and `dist/vibediff-X.Y.Z.tgz` together to a stable GitHub release tagged `vX.Y.Z`. Verify both asset digests and test [public setup](../README.md#setup) in an empty home directory.

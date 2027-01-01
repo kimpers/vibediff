@@ -1,31 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { execFileSync } from 'node:child_process';
-import {
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-  mkdirSync,
-  renameSync,
-  unlinkSync,
-  readFileSync,
-  realpathSync,
-} from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, renameSync, unlinkSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { capture } from '../src/engine/snapshot.ts';
-import { harness } from './harness.ts';
+import { gitFixture, harness } from './harness.ts';
 
 function checkout(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'vd-git-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-  git('init', '-q', '-b', 'main');
-  git('config', 'user.name', 'Fixture');
-  git('config', 'user.email', 'fixture@example.invalid');
-  git('config', 'commit.gpgsign', 'false');
-  mkdirSync(join(cwd, 'tests'));
-  return { cwd, git, write: (name, contents) => writeFileSync(join(cwd, name), contents) };
+  return gitFixture(cwd);
 }
 
 test('capture follows Git staging, preserves names and modes, and never stages untracked files', async t => {
@@ -283,7 +267,13 @@ test('caller exploration recovers an enclosing function and searches the staged 
   git('add', 'page.ts');
   git('mv', 'before.ts', 'renamed.ts');
   write('gallery.ts', 'deleted caller\n');
-  const options = { cwd, callers: true, staged: true, paths: ['page.ts', 'before.ts', 'renamed.ts'] };
+  const options = {
+    cwd,
+    callers: true,
+    noEngines: true,
+    staged: true,
+    paths: ['page.ts', 'before.ts', 'renamed.ts'],
+  };
   const staged = await capture(options);
   const [fn] = staged.impact.symbols;
   assert.equal(fn.name, 'takePage');
@@ -363,7 +353,7 @@ test('a Rust module exposes the changed API, not inline tests, and includes test
   git('add', '.');
   git('commit', '-qm', 'test: original extensions');
   write('markdown.rs', rust.replaceAll('vec![1]', 'vec![1, 2]'));
-  const { impact } = await capture({ cwd, callers: true });
+  const { impact } = await capture({ cwd, callers: true, noEngines: true });
   assert.deepEqual(
     impact.symbols.map(s => s.name),
     ['extensions']

@@ -25,9 +25,9 @@ Install the latest VibeDiff release for all my T3 projects using https://github.
 curl -fsSL https://github.com/kimpers/vibediff/releases/latest/download/install.mjs | node
 ```
 
-The [installer](scripts/install-local.mjs) verifies the release and installs the CLI and skill. Put `~/.local/bin` on your `PATH`. To enable inline reviews after a terminal install, send `$vibediff setup` in T3. Local reviews use Git. PRs require an authenticated `gh` CLI.
+The [installer](scripts/install-local.mjs) verifies the release and installs the CLI and skill. Starting in 0.4 it also installs [sem and diffr](docs/usage.md#semantic-and-structural-diffs) on the harness. Put `~/.local/bin` on your `PATH`. To enable inline reviews after a terminal install, send `$vibediff setup` in T3. Local reviews use Git. PRs require an authenticated `gh` CLI.
 
-Update with `$vibediff update` in T3 or `vibediff update` in a terminal. For versions before 0.3, repeat setup once. Saved reviews stay in place.
+Update with `$vibediff update` in T3 or `vibediff update` in a terminal. When upgrading from 0.3, run `vibediff engines --install` once after the update. For earlier versions, repeat setup. Saved reviews stay in place.
 
 ## Start in T3
 
@@ -41,6 +41,7 @@ $vibediff review changes since the last Story
 ```
 
 - **Start with the risk.** Critical diffs open beside the rationale, alternatives and trade-offs. Expand wiring and test helpers when you need the details.
+- **Follow a change.** Jump from a renamed function to its edited lines. [sem](https://github.com/Ataraxy-Labs/sem) traces static callers and paths from tests. [diffr](https://dev.fast/blog/diffr/) highlights changed tokens and lets you fold code blocks. Git line numbers stay fixed.
 - **Check the evidence.** Compare predictions with [recorded runs](docs/usage.md#verify-a-behavior-change), explore callers or press `/` to find a test by its exact name, such as `it_renders_all_items`.
 - **Ask on the diff.** Drag over line numbers or Shift-click a range. Send a question or [group comments into one turn](docs/usage.md#submit-a-review-in-one-turn). Replies appear inline. Comments go to the invoking thread, even if a different reviewer wrote the Story. Nothing posts to GitHub.
 
@@ -74,5 +75,9 @@ From a checkout, run `npm ci` and `npm run example`. Open `dist/example.html` an
 ## Development
 
 After `npm ci`, install OpenSSH and Chromium (or run `npx playwright install chromium`). Run `npm test` for type checks, builds, isolated integration tests and browser tests. GitHub, T3 and Codex use local stand-ins. Run `npm run test:package` to check the installer and upgrades in temporary homes. `npm run install:local` installs your checkout.
+
+To exercise both real analysis tools in an inline T3 fixture, run `node dist/cli.mjs engines --install` after building, then `npm run test:engines`.
+
+For a quick edit loop with Bun 1.5, use `bun check --no-script` and, after building, `bun test ./tests/*.test.mjs`. Rebuild when changing the CLI or reader. The installer and distributed CLI use Node. Both Story views are bundled once at build time.
 
 See the [guide](docs/usage.md) for sources, reviewer options, remote access, privacy and recovery.

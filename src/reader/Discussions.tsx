@@ -66,15 +66,39 @@ function syntax(path: string) {
   const grammar = Object.hasOwn(names, language) && Prism.languages[names[language]];
   // Only Prism's local tokenizer supplies classes. Source never becomes HTML.
   const memo = new Map<string, (string | Prism.Token)[]>();
-  return (text: string) => {
-    if (!grammar || !text || text.length > 1800) return text || ' ';
-    if (!memo.has(text)) memo.set(text, Prism.tokenize(text, grammar));
+  return (text: string, changes?: [number, number][]) => {
+    if (!text || text.length > 1800) return text || ' ';
+    if (!memo.has(text)) memo.set(text, grammar ? Prism.tokenize(text, grammar) : [text]);
+    let offset = 0,
+      index = 0;
+    // diffr's changed tokens can cross syntax boundaries. Slice the already
+    // tokenized text so quotes, comments and exact whitespace survive.
+    function emphasize(value: string) {
+      if (!changes) return value;
+      const start = offset;
+      offset += value.length;
+      const output = [];
+      let cursor = start;
+      while (index < changes.length && changes[index][0] < offset) {
+        const [lo, hi] = changes[index];
+        const a = Math.max(cursor, lo),
+          b = Math.min(offset, hi);
+        if (b > a) {
+          output.push(text.slice(cursor, a), <mark>{text.slice(a, b)}</mark>);
+          cursor = b;
+        }
+        if (hi > offset) break;
+        index++;
+      }
+      output.push(text.slice(cursor, offset));
+      return output;
+    }
     return memo.get(text)!.map((token, i) =>
       typeof token === 'string' ? (
-        token
+        emphasize(token)
       ) : (
         <span key={i} class={token.type}>
-          {tokenText(token)}
+          {emphasize(tokenText(token))}
         </span>
       )
     );
@@ -355,14 +379,19 @@ export const DiscussionDiff = memo(function DiscussionDiff({
       target={target}
       code={code}
       revised={newRows}
+      pinned={[
+        ...topics.map(t => t.range),
+        ...drafts.map(d => d.range),
+        ...Array.from(risks.keys(), start => ({ start, end: start })),
+      ]}
       decoration={(index, side) => {
         const symbol = locations.get(index);
         if (!symbol || (side && symbol.side !== side)) return null;
         return (
           <button
             class="line-symbol"
-            aria-label={'Explore ' + symbol.name + ' from diff'}
-            title={'Explore callers of ' + symbol.name}
+            aria-label={'Explore ' + (symbol.qualified ?? symbol.name) + ' from diff'}
+            title={'Explore callers of ' + (symbol.qualified ?? symbol.name)}
             onPointerDown={e => e.stopPropagation()}
             onClick={e => {
               e.stopPropagation();

@@ -160,7 +160,7 @@ test('two probes can execute together and both observations reach the saved and 
 test('gh reads pin both sides and refuse changed or incomplete PRs', t => {
   const h = harness();
   t.after(h.dispose);
-  const pull = () => h.run('prepare', '--pr', 'https://github.com/team/gallery/pull/29/files');
+  const pull = () => h.run('prepare', '--no-engines', '--pr', 'https://github.com/team/gallery/pull/29/files');
   const { request } = pull();
   const diff = JSON.parse(readFileSync(request, 'utf8').split('\n\n').at(-1));
   assert.equal(diff.title, 'Bound the read');
@@ -195,6 +195,49 @@ test('a PR assertion finds its wrapped Playwright test in the pinned head of a f
   assert.deepEqual(JSON.parse(readFileSync(analysis, 'utf8')).tests, [
     { file: 'f1', name: 'it_renders_all_items', side: 'new', line: 1, motivation: '' },
   ]);
+});
+
+test('a pinned PR supplies both file versions to sem and preserves the Git patch when diffr fails', t => {
+  const h = harness();
+  t.after(h.dispose);
+  h.behavior('assertion');
+  h.env.PATCH = join(h.cwd, 'change.diff');
+  writeFileSync(h.env.PATCH, '--- a/read.ts\n+++ b/read.ts\n@@ -3 +3 @@\n-  return n > 2;\n+  return n >= 2;\n');
+  const head = '// private context\nfunction page(n: number) {\n  return n >= 2;\n}\n';
+  writeFileSync(join(h.cwd, 'head'), head);
+  const tool = (name, code) => {
+    const path = join(h.cwd, name);
+    h.env['VIBEDIFF_' + name.toUpperCase()] = path;
+    writeFileSync(
+      path,
+      `#!${process.execPath}
+if(process.argv[2]==='--version')console.log('${name} 1.0.0');
+else {${code}}`,
+      { mode: 0o700 }
+    );
+  };
+  tool(
+    'sem',
+    `
+    const [pair]=JSON.parse(require('node:fs').readFileSync(0));
+    if(process.env.T3CODE_THREAD_ID || process.env.PATCH || process.cwd()===${JSON.stringify(h.cwd)})process.exit(1);
+    if(pair.afterContent!==${JSON.stringify(head)} || pair.beforeContent!==pair.afterContent.replace('>=','>'))process.exit(2);
+    const change={filePath:pair.filePath,entityName:'page',entityType:'function',changeType:'modified',startLine:2,endLine:4};
+    console.log(JSON.stringify({changes:[change,{...change,entityName:'outside',startLine:8,endLine:10}]}));
+  `
+  );
+  tool('diffr', "console.error('private tool output'); process.exit(1);");
+  const { request, warnings, engines } = h.run('prepare', '--pr', 'team/gallery#29');
+  assert.deepEqual(engines, { sem: '1.0.0', files: 1, eligible: 1 });
+  assert.match(warnings.join(' '), /diffr could not analyze/);
+  const input = readFileSync(request, 'utf8');
+  assert.doesNotMatch(input, /private context|private tool output|outside"/);
+  const [{ entities, patch }] = JSON.parse(input.split('\n\n').at(-1)).files;
+  assert.deepEqual(entities, [
+    { name: 'page', kind: 'function', change: 'modified', side: 'new', line: 3, declaration: 2 },
+  ]);
+  assert.match(patch, /return n >= 2/);
+  assert.ok(h.events().some(e => e.args.at(-1) === 'repos/fork/gallery/contents/read.ts?ref=' + 'a'.repeat(40)));
 });
 
 test('PR callers come from the pinned fork and stay out of portable files and reviewer prompts', t => {

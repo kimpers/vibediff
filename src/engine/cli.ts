@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { ReviewSession } from './session.ts';
 import { generate } from './reviewer.ts';
 import { serve } from './publication.ts';
+import { engines } from './engines.ts';
 
 declare const __VERSION__: string;
 const version = __VERSION__;
@@ -26,6 +27,7 @@ In a terminal
   vibediff serve SESSION [--ssh HOST] [--port N] [--open]
   vibediff update [--check]               Install the latest release or only check
   vibediff doctor                         Check this installation and show T3 setup
+  vibediff engines [--install]             Check or install sem and diffr on this harness
 
 Sources (local tracked changes against HEAD by default)
   --repo DIR                   Checkout root or directory in a checkout
@@ -36,6 +38,7 @@ Sources (local tracked changes against HEAD by default)
   --pr URL|OWNER/REPO#N|N      GitHub pull request, read via gh
   --patch FILE|-               Unified patch from disk or stdin
   --callers                    Include candidate callers beyond the patch in the private reader
+  --no-engines                 Use Git and name matching only, without sem or diffr
   --since SESSION              Review another pass, reusing the previous source by default
 
 Reviewers (local source inventory by default)
@@ -115,6 +118,8 @@ async function main() {
     options: {
       repo: string,
       callers: bool,
+      'no-engines': bool,
+      install: bool,
       since: string,
       staged: bool,
       untracked: bool,
@@ -161,6 +166,7 @@ async function main() {
     'json',
     'goal',
     'callers',
+    'no-engines',
     'since',
   ];
   const dest = ['open', 'out', 'json', 'embedded'];
@@ -175,6 +181,7 @@ async function main() {
     mcp: [],
     update: ['check', 'json'],
     doctor: ['json'],
+    engines: ['install', 'json'],
   };
   if (!Object.hasOwn(options, command)) throw new Error('Unknown command. See vibediff --help.');
   const resume = ['finish', 'serve', 'preview', 'export', 'verify'].includes(command);
@@ -183,6 +190,11 @@ async function main() {
   const bad = Object.keys(v).find(key => !options[command].includes(key));
   if (bad || (paths.length && !['prepare', 'review', 'verify'].includes(command)))
     throw new Error((bad ? '--' + bad : 'Paths') + ' cannot be used with ' + command + '.');
+  if (command === 'engines') {
+    const tools = await engines(v.install);
+    const fallback = process.env.VIBEDIFF_ENGINES === 'off' ? 'Disabled' : 'Unavailable';
+    return output({ sem: tools.sem?.version ?? fallback, diffr: tools.diffr?.version ?? fallback }, v.json);
+  }
   if (command === 'update' || command === 'doctor') {
     const installer = fileURLToPath(new URL('../scripts/install-local.mjs', import.meta.url));
     const result = spawnSync(
@@ -272,6 +284,7 @@ async function main() {
       tests: report.files.reduce((n, f) => n + f.tests.length, 0),
       findings: report.findings.length,
       scenarios: report.scenarios.length,
+      engines: report.analysis,
       warnings: report.warnings,
     };
     if (command === 'review' && !v['no-serve'] && (connected || v.port || (v.open && report.impact?.extended)))
@@ -310,6 +323,7 @@ async function main() {
     since: v.since,
     goals,
     callers: v.callers,
+    noEngines: v['no-engines'],
   });
   if (command === 'prepare') return output(session.prepare(), v.json);
   const generated =

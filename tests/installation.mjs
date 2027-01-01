@@ -18,12 +18,13 @@ test('a packaged installation works from a symlinked home without a checkout or 
   symlinkSync(target, home);
   const install = () =>
     execFileSync(process.execPath, ['scripts/install-local.mjs', '--local', '--json'], {
-      env: { HOME: home, PATH: process.env.PATH },
+      env: { HOME: home, PATH: process.env.PATH, VIBEDIFF_ENGINES: 'off' },
       encoding: 'utf8',
       stdio: 'pipe',
     });
   assert.equal(JSON.parse(install()).status, 'Installed');
-  const { mcp: config } = JSON.parse(install());
+  const { mcp: config, engines } = JSON.parse(install());
+  assert.deepEqual(engines, { sem: 'Disabled', diffr: 'Disabled' });
   const cli = join(home, '.local/bin/vibediff');
   const env = { HOME: home, PATH: '' };
   const run = (...args) => execFileSync(cli, args, { cwd: home, env, encoding: 'utf8' }).trim();
@@ -67,6 +68,8 @@ function release(t) {
         return Response.json({tag_name:'v' + VERSION, assets:[{name,digest:DIGEST}]});
       if (!NO_DOWNLOAD && url === 'https://github.com/' + repo + '/releases/download/v' + VERSION + '/' + name)
         return new Response(readFileSync(ARCHIVE));
+      if (!NO_DOWNLOAD && (url.includes('/Ataraxy-Labs/sem/') || url.includes('/devdotfast/whiteboard/')))
+        return new Response('corrupt engine archive');
       throw new Error('Unexpected download');
     };
   `
@@ -99,6 +102,8 @@ test('a release installs on stdin, checks without downloading and preserves an e
   const { version, bootstrap, run, env } = release(t);
   const installed = bootstrap();
   assert.equal(installed.status, 'Installed');
+  assert.deepEqual(installed.engines, { sem: 'Unavailable', diffr: 'Unavailable' });
+  assert.throws(() => run('engines', '--install'), /Checksum mismatch|No pinned build/);
   const { session, file } = JSON.parse(run('--patch', resolve('sample/paging.diff'), '--json'));
   const saved = readFileSync(file, 'utf8');
   env.NO_DOWNLOAD = '1';

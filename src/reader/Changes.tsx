@@ -20,6 +20,41 @@ type Reader = { report: Report; jump: (target: Target) => void };
 type Case = Report['scenarios'][number];
 export type SymbolMatch = NonNullable<Report['impact']>['symbols'][number];
 
+export function Entities({ report, file, jump }: Reader & { file: Report['files'][number] }) {
+  const entities = file.entities?.filter(e => e.kind !== 'test' || !file.tests.some(t => t.name === e.name));
+  if (!entities?.length) return null;
+  const preview = entities.find(e => e.previous || e.from) ?? entities[0];
+  const name = (e: typeof preview) => (e.previous ? e.previous + ' → ' : '') + (e.qualified ?? e.name);
+  return (
+    <details class="entities">
+      <summary>
+        {entities.length === 1 ? '1 changed symbol' : entities.length + ' changed symbols'} ·{' '}
+        <code>{name(preview)}</code>
+        {entities.length > 1 && ' …'}
+      </summary>
+      <p>sem matched these declarations to edited lines. Similar structure can still hide a behavior change.</p>
+      {entities.map((e, i) => (
+        <button
+          key={i}
+          onClick={() => jump({ file: file.id, range: anchor(report, { file: file.id, ...e }).range })}
+        >
+          <span>
+            {e.change} {e.kind}
+          </span>
+          <code>
+            {name(e)}
+            {e.from && ' from ' + e.from}
+            {e.structureUnchanged && ' · structure unchanged'}
+          </code>
+          <span>
+            {lineLabel(e.side, e.line)} <ArrowUpRight size={13} />
+          </span>
+        </button>
+      ))}
+    </details>
+  );
+}
+
 function Links({
   report,
   jump,
@@ -322,16 +357,19 @@ export function Callers({ report, symbol, jump }: Reader & { symbol: SymbolMatch
     ['Caller', 'Callers'],
     ['Type', 'Related types'],
     ['Test', 'Dependent tests'],
+    ...(references.some(r => r.kind === 'Possible') ? [['Possible', 'Possible matches']] : []),
   ];
   return (
     <div class="callers">
       <h2>
         <GitFork />
-        {symbol.name}
+        {symbol.qualified ?? symbol.name}
       </h2>
       <p>
-        {report.impact?.scope}. Up to eight matches per group. Matches use names, so they may refer to another
-        symbol or miss dynamic calls.
+        {report.impact?.scope}. Up to eight matches per group.{' '}
+        {symbol.resolved
+          ? 'sem infers static callers and paths from tests. A path does not prove an assertion. Types and possible matches use names only. Dynamic calls may be missing.'
+          : 'Matches use names, so they may refer to another symbol or miss dynamic calls.'}
       </p>
       {excerpt(definition, symbol.side)}
       {!references.length ? (
@@ -353,7 +391,12 @@ export function Callers({ report, symbol, jump }: Reader & { symbol: SymbolMatch
               <section key={key}>
                 <h3>{name}</h3>
                 {hits.length ? (
-                  hits.map((r, i) => <div key={i}>{excerpt(r, 'new')}</div>)
+                  hits.map((r, i) => (
+                    <div key={i}>
+                      {r.name && <code class="call-path">{[r.name, ...(r.via ?? [])].join(' → ')}</code>}
+                      {excerpt(r, 'new')}
+                    </div>
+                  ))
                 ) : (
                   <p>No matches in this scope.</p>
                 )}

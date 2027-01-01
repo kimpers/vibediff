@@ -57,12 +57,12 @@ export function Architecture({ report, jump }: { report: Report; jump: Jump }) {
   const [index, select] = useState(0);
   const [code, source] = useState(false);
   const { modules, diagrams } = report;
-  if (!modules.length) return null;
+  if (!modules.length && !diagrams.length) return null;
   const diagram = diagrams[index];
   return (
     <section class="architecture">
       <div class="arch-tabs">
-        {[...diagrams.map(d => d.title), 'Module depth'].map((name, i) => (
+        {[...diagrams.map(d => d.title), ...(modules.length ? ['Module depth'] : [])].map((name, i) => (
           <button
             key={name}
             aria-pressed={index === i}
@@ -71,7 +71,7 @@ export function Architecture({ report, jump }: { report: Report; jump: Jump }) {
               source(false);
             }}
           >
-            {name === 'Architecture' ? <Network /> : name === 'Call trace' ? <Workflow /> : <Boxes />}
+            {name === 'Module depth' ? <Boxes /> : name === 'Call trace' ? <Workflow /> : <Network />}
             {name}
           </button>
         ))}
@@ -96,14 +96,13 @@ export function Architecture({ report, jump }: { report: Report; jump: Jump }) {
               <img src={diagram.image} alt={diagram.title} />
             </div>
             <div class="diagram-caption">
-              {modules
-                .filter(m => diagram.files.includes(m.file))
-                .map(m => (
-                  <button class="plain-btn" key={m.file} onClick={() => jump({ file: m.file })}>
-                    {m.name}
-                    <ArrowUpRight />
-                  </button>
-                ))}
+              {diagram.title === 'Static calls' && <span>sem · inferred links between changed functions</span>}
+              {diagram.files.map(id => (
+                <button class="plain-btn" key={id} onClick={() => jump({ file: id })}>
+                  {modules.find(m => m.file === id)?.name ?? report.files.find(f => f.id === id)?.path}
+                  <ArrowUpRight />
+                </button>
+              ))}
             </div>
           </>
         )

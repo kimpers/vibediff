@@ -186,12 +186,14 @@ export class ReviewSession {
     since,
     goals,
     callers,
+    noEngines,
   }: {
     source?: Source;
     connect?: boolean;
     since?: string;
     goals?: string[];
     callers?: boolean;
+    noEngines?: boolean;
   }) {
     const id = freshId();
     const directory = location(id);
@@ -200,7 +202,7 @@ export class ReviewSession {
     const input = source ?? previous?.source;
     if (!input || (!source && input.patch === '-'))
       throw new Error('Supply the source again with --since for this review.');
-    const scope = { ...input, callers: callers ?? input.callers };
+    const scope = { ...input, callers: callers ?? input.callers, noEngines: noEngines ?? input.noEngines };
     const origin = connect || previous?.origin ? await invokingThread() : undefined;
     if (
       previous?.origin &&
@@ -297,6 +299,7 @@ export class ReviewSession {
       request,
       schema,
       analysis,
+      engines: s.analysis,
       files: s.files.length,
       unchanged: s.since?.files.filter(f => f.status === 'Unchanged').length,
       warnings: s.warnings,

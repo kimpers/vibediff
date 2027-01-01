@@ -4,6 +4,9 @@ import { basename, resolve } from 'node:path';
 import { applyPatch, parsePatch, reversePatch, type StructuredPatch } from 'diff';
 import { z } from 'zod';
 import { decode, run } from './command.ts';
+import { engines, sourcePath, type Pair } from './engines.ts';
+import { semanticDiff, type EntityChange } from './sem.ts';
+import { structuralDiff, type Structure } from './diffr.ts';
 import { inventory, testPath, type TestCase } from './inventory.ts';
 import { explore, patchImpact, sourceCode, type Impact, type Search } from './impact.ts';
 import type { Pass, Retained } from './pass.ts';
@@ -26,6 +29,8 @@ export type PatchFile = {
   removed: number;
   rows: PatchRow[];
   tests: TestCase[];
+  entities?: EntityChange[];
+  structure?: Structure;
 };
 export type Snapshot = {
   id: string;
@@ -38,6 +43,7 @@ export type Snapshot = {
   url?: string;
   goals?: string[];
   impact?: Impact;
+  analysis?: { sem?: string; diffr?: string; files: number; eligible: number };
   since?: Pass;
   retained?: Retained;
   warnings: string[];
@@ -54,6 +60,7 @@ export type Source = {
   head?: string;
   paths?: string[];
   callers?: boolean;
+  noEngines?: boolean;
 };
 type Capture = Omit<Snapshot, 'id' | 'files'> & {
   search?: Search;
@@ -155,7 +162,8 @@ function patchFile(patch: StructuredPatch, i: number, header?: string): PatchFil
 
 async function materialize(
   { context, expected, search, ...source }: Capture,
-  allowEmpty: boolean
+  allowEmpty: boolean,
+  noEngines = false
 ): Promise<Snapshot> {
   const { raw, warnings } = source;
   checkSize(Buffer.byteLength(raw));
@@ -181,6 +189,10 @@ async function materialize(
     );
   }
   const full = new Map<string, { old?: string; new?: string }>();
+  const tools = noEngines || !context || !files.length ? {} : await engines(false, source.checkout);
+  const pairs: Pair[] = [];
+  let eligible = 0;
+  let reads = 0;
   let remaining = 12_000_000;
   for (const [i, file] of files.entries()) {
     if (file.binary) {
@@ -192,20 +204,49 @@ async function materialize(
     // Recover enclosing declarations from a pinned side. Rebuild the other
     // side in memory from the exact patch, never the moving checkout.
     const tests = testPath(file.path) || file.path.endsWith('.rs');
-    const expand = search && remaining > 0 && full.size < 48 && sourceCode(file.path);
-    if (context && (tests || expand) && file.status !== 'Added' && file.status !== 'Deleted') {
+    const supported =
+      (tools.sem || tools.diffr) &&
+      sourcePath(file.path) &&
+      (!file.previous || sourcePath(file.previous)) &&
+      !/120000|160000/.test(file.mode ?? '');
+    if (supported) eligible++;
+    const whole = file.status === 'Added' || file.status === 'Deleted';
+    const expand =
+      remaining > 0 &&
+      full.size < 128 &&
+      (whole || tests || reads < 48) &&
+      (supported || (search && sourceCode(file.path)));
+    if (whole) {
+      if (expand) {
+        const text = file.rows.map(r => r.text + (r.noNewline ? '' : '\n')).join('');
+        sources = file.status === 'Added' ? { new: text } : { old: text };
+      }
+    } else if (context && (tests || expand)) {
       try {
+        if (!tests) reads++;
         const side = await context(file);
         const base = 'old' in side;
         const other = applyPatch(base ? side.old : side.new, base ? patches[i] : reversePatch(patches[i]));
         if (other === false) throw new Error('context mismatch');
         sources = base ? { ...side, new: other } : { ...side, old: other };
-        if (expand) {
-          remaining -= other.length;
-          full.set(file.id, sources);
+        // applyPatch can relocate an otherwise exact hunk. Decorations
+        // require the same content at the original coordinates on both sides.
+        for (const side of ['old', 'new'] as const) {
+          const lines = sources[side]!.split(/\r?\n/);
+          if (file.rows.some(row => row[side] && lines[row[side]! - 1] !== row.text))
+            throw new Error('offset mismatch');
         }
       } catch {
+        sources = {};
         if (tests) warnings.push('Only tests visible in the patch could be indexed for ' + file.path + '.');
+      }
+    }
+    if (expand && (sources.old !== undefined || sources.new !== undefined)) {
+      const bytes = Buffer.byteLength(sources.old ?? '') + Buffer.byteLength(sources.new ?? '');
+      if (bytes <= remaining) {
+        remaining -= bytes;
+        full.set(file.id, sources);
+        if (supported) pairs.push({ file, ...sources });
       }
     }
     file.tests = inventory(file.path, file.rows, tests ? sources : {});
@@ -213,8 +254,24 @@ async function materialize(
   const id = createHash('sha256')
     .update(JSON.stringify([source.source, source.repo, source.url, source.base, source.head, raw]))
     .digest('hex');
-  const impact = search ? await explore(files, full, search) : patchImpact(files);
-  return { ...source, files, id, impact };
+  const analysis: Snapshot['analysis'] = { files: pairs.length, eligible };
+  if (pairs.length) {
+    const { sem, diffr } = tools;
+    const [semantic, structural] = await Promise.allSettled([
+      sem && semanticDiff(sem.path, pairs),
+      diffr && structuralDiff(diffr.path, pairs),
+    ]);
+    if (sem && semantic.status === 'fulfilled') analysis.sem = sem.version;
+    if (diffr && structural.status === 'fulfilled') analysis.diffr = diffr.version;
+    if (semantic.status === 'rejected')
+      warnings.push('sem could not analyze this snapshot. Review the original patch and name matches.');
+    if (structural.status === 'rejected')
+      warnings.push('diffr could not analyze this snapshot. All original patch lines remain available.');
+  }
+  const impact = search
+    ? await explore(files, full, search, analysis.sem ? tools.sem?.path : undefined)
+    : patchImpact(files);
+  return { ...source, files, id, impact, analysis: eligible ? analysis : undefined };
 }
 
 async function gitCapture(input: Source, pinnedBase?: string): Promise<Capture> {
@@ -383,5 +440,9 @@ export async function capture(
       allowEmpty
     );
   }
-  return materialize(pr ? await githubCapture(input) : await gitCapture(input, pinnedBase), allowEmpty);
+  return materialize(
+    pr ? await githubCapture(input) : await gitCapture(input, pinnedBase),
+    allowEmpty,
+    input.noEngines
+  );
 }

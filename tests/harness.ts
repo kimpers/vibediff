@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -9,6 +9,20 @@ import { createInterface } from 'node:readline';
 export const cli = resolve('dist/cli.mjs');
 export const source = resolve('sample/paging.diff');
 export const example = resolve('sample/paging.review.json');
+
+export function gitFixture(cwd: string) {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  mkdirSync(join(cwd, 'tests'));
+  return {
+    cwd,
+    git,
+    write: (name: string, contents: string | Buffer) => writeFileSync(join(cwd, name), contents),
+  };
+}
 
 export function harness() {
   const cwd = mkdtempSync(join(tmpdir(), 'vibediff-harness-'));

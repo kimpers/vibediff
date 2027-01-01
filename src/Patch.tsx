@@ -6,13 +6,15 @@ import {
   ChevronRight,
   Columns2,
   FileCode2,
+  FoldVertical,
   List,
   MessageCircle,
   Plus,
+  UnfoldVertical,
   WrapText,
 } from 'lucide-preact';
-import { selectionRows, type Range } from './selection';
-import type { PatchRow } from './engine/snapshot';
+import { label, selectionRows, type Range } from './selection';
+import type { PatchFile, PatchRow } from './engine/snapshot';
 
 export function Stats({ item }: { item: { added: number; removed: number } }) {
   return (
@@ -45,7 +47,7 @@ function align(rows: PatchRow[]) {
 }
 
 type Props = {
-  item: { id: string; path: string; kind: string; rows: PatchRow[]; added: number; removed: number };
+  item: PatchFile & { kind: string };
   current?: Range;
   target?: { file: string; range?: Range; action?: string };
   draft: (range?: Range) => void;
@@ -55,7 +57,8 @@ type Props = {
   risks?: (index: number) => { label: string; open: () => void }[] | undefined;
   decoration?: (index: number, side?: 'old' | 'new') => ComponentChildren;
   revised?: Set<number>;
-  code: (text: string) => ComponentChildren;
+  pinned: Pick<Range, 'start' | 'end'>[];
+  code: (text: string, changes?: [number, number][]) => ComponentChildren;
   defer?: boolean;
 };
 
@@ -70,6 +73,7 @@ export function Patch({
   risks,
   decoration,
   revised,
+  pinned,
   code,
   defer,
 }: Props) {
@@ -77,6 +81,7 @@ export function Patch({
   const [open, setOpen] = useState(item.kind === 'Critical' || !!current);
   const [split, setSplit] = useState(false);
   const [wrap, setWrap] = useState(true);
+  const [folded, fold] = useState(new Set<number>());
   const [marked, setMarked] = useState<Range | undefined>();
   const [drag, setDrag] = useState<Range | undefined>();
   const anchor = useRef<number | null>(null);
@@ -84,8 +89,20 @@ export function Patch({
   const down = useRef<number | null>(null);
   const active = drag ?? marked ?? current;
   const highlighted = active && new Set(selectionRows(rows, active));
-  const firstOld = split ? rows.findIndex(row => row.old !== null) : 0;
-  const firstNew = split ? rows.findIndex(row => row.new !== null) : 0;
+  // Masks always use original patch indices. Protect review evidence and
+  // reveal the entire selection, including a range spanning a closed fold.
+  const protect = [...pinned, current, marked];
+  const folds = (item.structure?.folds ?? []).filter(({ start, end }) => {
+    if (protect.some(r => r && r.start <= end && start <= r.end)) return false;
+    if (revised?.size) for (let i = start; i <= end; i++) if (revised.has(i)) return false;
+    return true;
+  });
+  const hidden = new Map<number, (typeof folds)[number]>();
+  for (const block of folds) {
+    if (folded.has(block.start)) for (let i = block.start; i <= block.end; i++) hidden.set(i, block);
+  }
+  const firstOld = rows.findIndex((row, i) => !hidden.has(i) && (!split || row.old !== null));
+  const firstNew = split ? rows.findIndex((row, i) => !hidden.has(i) && row.new !== null) : firstOld;
   const grid = useRef<HTMLDivElement>(null);
   // Keep critical patches expanded in a long Story without creating all of
   // their token elements up front. Mount once as the reader approaches, or
@@ -157,7 +174,7 @@ export function Patch({
     const delta = e.key === 'ArrowDown' ? 1 : -1;
     let next = index + delta;
     const side = column.current;
-    while (side && rows[next] && !rows[next][side]) next += delta;
+    while (rows[next] && (hidden.has(next) || (side && !rows[next][side]))) next += delta;
     if (!rows[next]) return;
     if (e.shiftKey) {
       anchor.current ??= index;
@@ -170,7 +187,7 @@ export function Patch({
     grid.current?.querySelector<HTMLButtonElement>(selector + ' button')?.focus();
   }
   function line(index: number | null, side?: 'old' | 'new') {
-    if (index === null) return <div class="line empty" />;
+    if (index === null || hidden.has(index)) return <div class="line empty" />;
     const row = rows[index];
     const selected = highlighted?.has(row) && (!side || !active?.side || side === active.side);
     const findings = !side || side === (row.new ? 'new' : 'old') ? risks?.(index) : undefined;
@@ -223,7 +240,7 @@ export function Patch({
           )}
           <b>{!row.old ? '+' : !row.new ? '−' : ' '}</b>
         </button>
-        <code>{code(row.text)}</code>
+        <code>{code(row.text, item.structure?.highlights[index])}</code>
         {decoration?.(index, side)}
         {row.noNewline && (
           <span class="eof" title="No newline at end of file">
@@ -265,6 +282,23 @@ export function Patch({
     const text = rows[index].hunk;
     return text && <div class="patch-hunk">{text}</div>;
   }
+  function expand(index: number | null) {
+    const block = index === null ? undefined : hidden.get(index);
+    if (!block || block.start !== index) return null;
+    return (
+      <button
+        class="expand-block"
+        onClick={() => {
+          const next = new Set(folded);
+          next.delete(block.start);
+          fold(next);
+        }}
+      >
+        <UnfoldVertical size={14} /> Expand {block.label.toLowerCase()} · {label(rows, { file: id, ...block })} ·{' '}
+        {block.end - block.start + 1} rows
+      </button>
+    );
+  }
 
   return (
     <div class={'diff' + (open ? ' expanded' : '')} data-diff={id}>
@@ -289,6 +323,17 @@ export function Patch({
         </button>
         {open && (
           <div class="diff-tools">
+            {folds.length > 0 && (
+              <button
+                class="fold-toggle"
+                aria-label={hidden.size ? 'Show all lines' : 'Fold regions'}
+                title={hidden.size ? 'Show all lines' : 'Fold code regions suggested by diffr'}
+                onClick={() => fold(new Set(hidden.size ? [] : folds.map(f => f.start)))}
+              >
+                {hidden.size ? <UnfoldVertical size={14} /> : <FoldVertical size={14} />}
+                {hidden.size ? 'Unfold' : 'Fold'}
+              </button>
+            )}
             {!!item.removed && (
               <button
                 class="icon-btn"
@@ -340,10 +385,14 @@ export function Patch({
               align(rows).map(([left, right], i) => (
                 <Fragment key={i}>
                   {hunk(left ?? right!)}
-                  <div class="pair">
-                    {line(left, 'old')}
-                    {line(right, 'new')}
-                  </div>
+                  {expand(left)}
+                  {right !== left && expand(right)}
+                  {((left !== null && !hidden.has(left)) || (right !== null && !hidden.has(right))) && (
+                    <div class="pair">
+                      {line(left, 'old')}
+                      {line(right, 'new')}
+                    </div>
+                  )}
                   {attached(left, right)}
                 </Fragment>
               ))
@@ -351,7 +400,7 @@ export function Patch({
               rows.map((_, index) => (
                 <Fragment key={index}>
                   {hunk(index)}
-                  {line(index)}
+                  {hidden.has(index) ? expand(index) : line(index)}
                   {attached(index)}
                 </Fragment>
               ))

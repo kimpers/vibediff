@@ -89,6 +89,28 @@ function healthy(version) {
   }
 }
 
+// Keep release downloads out of review capture. A missing engine never
+// prevents reviewing a patch, even on an offline or unsupported harness.
+function analysisTools(install) {
+  const inspect = args =>
+    JSON.parse(
+      execFileSync(process.execPath, [cli, 'engines', ...args, '--json'], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+        timeout: 120_000,
+      })
+    );
+  try {
+    return inspect(install ? ['--install'] : []);
+  } catch {
+    try {
+      return inspect([]);
+    } catch {
+      return undefined;
+    }
+  }
+}
+
 async function download(url) {
   const response = await fetch(url, { signal: AbortSignal.timeout(60000) });
   if (!response.ok) throw new Error('Could not download the VibeDiff release (HTTP ' + response.status + ').');
@@ -188,9 +210,18 @@ async function main() {
       .map(dir => join(dir, 'vibediff'))
       .find(path => statSync(path, { throwIfNoEntry: false })?.isFile());
     const onPath = !!command && realpathSync(command) === launcher;
-    if (values.json) return console.log(JSON.stringify({ status, version, ...extra, bin, skill, onPath, mcp }));
+    const engines = values.check
+      ? undefined
+      : analysisTools(!values.doctor && status !== 'Newer than latest release');
+    if (values.json)
+      return console.log(JSON.stringify({ status, version, ...extra, bin, skill, onPath, mcp, engines }));
     console.log('VibeDiff ' + version + ' · ' + status);
     if (values.check) return;
+    if (engines) {
+      console.log('sem ' + engines.sem + ' · diffr ' + engines.diffr);
+      if (Object.values(engines).includes('Unavailable'))
+        console.log('Git review is available. Retry optional tools with `vibediff engines --install`.');
+    }
     if (!onPath) console.log('Add this to your shell profile\n  export PATH="$HOME/.local/bin:$PATH"');
     if (values.doctor || status === 'Installed' || status === 'Updated')
       console.log('Send `$vibediff setup` in T3 to enable inline reviews.');

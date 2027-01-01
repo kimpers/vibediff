@@ -18,6 +18,10 @@
 #vibediff .diff-toggle .expand-label { color: var(--brand); margin-left: auto; font: 560 12px var(--sans); white-space: nowrap }
 #vibediff .note-count { display: inline-flex; align-items: center; gap: 4px; color: var(--brand); font-size: 11px }
 #vibediff .diff-tools { display: flex; align-items: center; gap: 2px; padding-right: 8px }
+#vibediff .fold-toggle, #vibediff .expand-block { font: 550 11.5px var(--sans); gap: 6px; color: var(--brand) }
+#vibediff .fold-toggle { border-radius: 5px; padding: 8px 5px }
+#vibediff .expand-block { background: var(--soft); width: 100%; padding: 7px 14px; border-block: 1px solid var(--hair); margin-block: 2px }
+#vibediff .fold-toggle:hover, #vibediff .expand-block:hover { background: var(--tint) }
 #vibediff .diff-hint { display: flex; align-items: center; background: var(--panel); padding: 7px 13px; border-bottom: 1px solid var(--hair); color: var(--quiet); font-size: 11px }
 #vibediff .diff-hint svg { margin-right: 6px }
 #vibediff .diff-hint span { white-space: pre }
@@ -26,6 +30,8 @@
 #vibediff .line:hover { background: var(--tint) }
 #vibediff .line.added { background: var(--add-bg) }
 #vibediff .line.removed { background: var(--del-bg) }
+#vibediff .line mark { color: inherit; border-radius: 2px; background: color-mix(in srgb, var(--good) 23%, transparent) }
+#vibediff .removed mark { background: color-mix(in srgb, var(--bad) 21%, transparent) }
 #vibediff .line.empty { background: repeating-linear-gradient(-45deg, var(--soft) 0, var(--soft) 4px, var(--hair) 4px, var(--hair) 5px) }
 #vibediff .line code { padding: 0 10px 0 6px; flex: 1; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; line-height: inherit; background: transparent; color: inherit }
 #vibediff .patch .gutter { align-items: start; justify-content: flex-end; gap: 0; font: inherit; font-size: 11px; line-height: 1.94; color: var(--quiet); padding: 0 0 0 9px; touch-action: none; cursor: crosshair; position: relative }

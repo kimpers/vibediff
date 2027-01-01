@@ -2,21 +2,29 @@ import { basename, dirname } from 'node:path';
 import { unzipSync } from 'fflate';
 import { decode, run, runBytes } from './command.ts';
 import { testPath } from './inventory.ts';
+import { sourcePath } from './engines.ts';
+import { callGraph } from './sem.ts';
 import type { PatchFile } from './snapshot.ts';
 
-// This is a bounded text index, not a language server. Join by identifier and
-// retain the actual surrounding source so a reader can reject false matches.
+// Keep name matches for languages and sites the static graph cannot resolve.
 type Lines = Map<number, string>;
 type Sources = Map<string, Lines | string>;
 type Excerpt = { path: string; line: number; start: number; lines: string[] };
-type Hit = Excerpt & { kind: 'Caller' | 'Test' | 'Type' };
+type Hit = Excerpt & {
+  kind: 'Caller' | 'Test' | 'Type' | 'Possible';
+  name?: string;
+  declaration?: number;
+  via?: string[];
+};
 type Symbol = {
   file: string;
   name: string;
+  qualified?: string;
   side: 'old' | 'new';
   line: number;
   definition: Excerpt;
   references: Hit[];
+  resolved?: true;
 };
 export type Impact = { scope: string; symbols: Symbol[]; extended?: true };
 export type Search =
@@ -82,6 +90,7 @@ function collect(files: PatchFile[], full?: Map<string, { old?: string; new?: st
     if (file.binary || !sourceCode(file.path)) continue;
     if (file.status === 'Added' || full?.has(file.id)) complete.add(file.path);
     const found = new Set<string>();
+    let count = 0;
     const tests = new Set(file.tests.map(t => t.name));
     for (const side of ['new', 'old'] as const) {
       const all = full?.get(file.id)?.[side];
@@ -93,8 +102,21 @@ function collect(files: PatchFile[], full?: Map<string, { old?: string; new?: st
         lines.set(n, row.text);
         if (!row.old || !row.new) edited.add(n);
       }
-      if (side === 'new') sources.set(file.path, lines);
-      if (testPath(file.path) || !edited.size || rounds[0]?.length === limit || found.size === limit) continue;
+      if (side === 'new') sources.set(file.path, all ?? lines);
+      if (testPath(file.path) || !edited.size || rounds[0]?.length === limit || count === limit) continue;
+      // A parser can identify a changed method even when its signature is
+      // split across lines or its declaration sits outside the Git hunk.
+      const parsed = new Map<number, { name: string; line: number; qualified?: string }>();
+      for (const entity of file.entities ?? []) {
+        if (
+          entity.side === side &&
+          /^(function|method|getter|setter)$/.test(entity.kind) &&
+          /^\w+$/.test(entity.name) &&
+          lines.has(entity.declaration)
+        ) {
+          parsed.set(entity.line, { name: entity.name, line: entity.declaration, qualified: entity.qualified });
+        }
+      }
       const enclosing: { name: string; line: number; indent: number }[] = [];
       let previous = 0;
       for (const [line, text] of lines) {
@@ -107,20 +129,24 @@ function collect(files: PatchFile[], full?: Map<string, { old?: string; new?: st
         previous = line;
         const name = declaration(text);
         if (name) enclosing.push({ name, line, indent });
-        const outer = enclosing.at(-1);
-        if (!outer || tests.has(outer.name) || !edited.has(line) || found.has(outer.name)) continue;
+        const entity = parsed.get(line);
+        const outer = entity ?? enclosing.at(-1);
+        // Name matching can encounter the same block on every edited line.
+        // A parsed declaration has one anchor, even for same-named methods.
+        if (!outer || tests.has(outer.name) || !edited.has(line) || (!entity && found.has(outer.name))) continue;
         const path = side === 'old' ? (file.previous ?? file.path) : file.path;
-        const round = (rounds[found.size] ??= []);
+        const round = (rounds[count++] ??= []);
         found.add(outer.name);
         round.push({
           name: outer.name,
+          qualified: entity?.qualified,
           file: file.id,
           side,
           line,
           definition: excerpt(path, lines, outer.line, 6),
           references: [],
         });
-        if (found.size === limit || rounds[0].length === limit) break;
+        if (count === limit || rounds[0].length === limit) break;
       }
     }
   }
@@ -175,6 +201,102 @@ function index({ symbols, names, types, sources }: ReturnType<typeof collect>) {
 
 export function patchImpact(files: PatchFile[]): Impact {
   return { scope: 'Visible patch lines only', symbols: index(collect(files)) };
+}
+
+// Aliased imports and transitive calls require whole files. Ask Git for
+// tracked text from the same side as the review, never read paths from the
+// patch off disk. On large trees fall back to the bounded identifier search.
+async function trackedSources(
+  { cwd, staged, ref }: Extract<Search, { staged?: boolean }>,
+  { sources, complete }: ReturnType<typeof collect>
+) {
+  const text = await run(
+    'git',
+    [
+      '--no-pager',
+      'grep',
+      '--no-color',
+      '--full-name',
+      '--no-column',
+      '--no-line-number',
+      '--no-heading',
+      '--no-break',
+      '-z',
+      '-I',
+      '-E',
+      '-e',
+      '^',
+      ...(staged ? ['--cached'] : ref ? [ref] : []),
+      '--',
+      ...extensions.map(ext => '*.' + ext),
+    ],
+    { cwd, locale: 'C', accept: [1], limit: 24_000_000, timeout: 12_000 }
+  );
+  const files = new Map<string, string>();
+  for (const row of text.split('\n')) {
+    const separator = row.indexOf('\0');
+    if (separator < 0) continue;
+    const path = row.slice(ref ? ref.length + 1 : 0, separator);
+    if (complete.has(path) || !sourceCode(path) || !sourcePath(path)) continue;
+    if (files.size >= 1500 && !files.has(path)) throw new Error('Tree too large for static analysis');
+    files.set(path, (files.get(path) ?? '') + row.slice(separator + 1) + '\n');
+  }
+  for (const [path, source] of files) include(sources, path, source);
+  return staged
+    ? 'Tracked files in the index'
+    : ref
+      ? 'Tracked files at the selected head'
+      : 'Tracked working tree';
+}
+
+async function resolveCallers(executable: string, sources: Sources, symbols: Symbol[]) {
+  const texts = new Map<string, string>();
+  for (const [path, text] of sources) {
+    if (typeof text === 'string' && sourcePath(path)) texts.set(path, text);
+  }
+  if (!texts.size) return;
+  const lookup = await callGraph(executable, texts);
+  const cache = new Map<string, Lines>();
+  for (const symbol of symbols) {
+    if (symbol.side !== 'new') continue;
+    const found = lookup(symbol.definition.path, symbol.name, symbol.line);
+    if (!found) continue;
+    const linked: Hit[] = [];
+    const matched = new Set<Hit>();
+    type Caller = (typeof found.direct)[number];
+    function link(caller: Caller, via?: string[]) {
+      const path = caller.filePath;
+      const sites = symbol.references.filter(
+        r => r.kind !== 'Type' && r.path === path && caller.startLine <= r.line && r.line <= caller.endLine
+      );
+      // Rust keeps tests and their helpers inside production modules. The
+      // parser represents those functions as ordinary call graph vertices.
+      const kind = via || testPath(path) || sites.some(site => site.kind === 'Test') ? 'Test' : 'Caller';
+      if (linked.filter(h => h.kind === kind).length >= 8) return;
+      if (!cache.has(path)) cache.set(path, contents(texts.get(path)!));
+      const lines = cache.get(path)!;
+      if (!lines.has(caller.startLine)) return;
+      // The graph links definitions. Prefer a unique matching call site
+      // inside the caller, otherwise show the declaration (e.g. an alias).
+      const at = sites.length === 1 ? sites[0].line : caller.startLine;
+      // Several textual matches in a single caller still represent one
+      // incoming edge. Don't duplicate that caller under possible matches.
+      for (const site of sites) matched.add(site);
+      linked.push({
+        kind,
+        name: caller.name,
+        declaration: caller.startLine,
+        via,
+        ...excerpt(path, lines, at, 3),
+      });
+    }
+    for (const { node, via } of found.tests) link(node, via);
+    for (const caller of found.direct) link(caller);
+    const types = symbol.references.filter(r => r.kind === 'Type');
+    const possible = symbol.references.filter(r => r.kind !== 'Type' && !matched.has(r)).slice(0, 8);
+    symbol.resolved = true;
+    symbol.references = [...linked, ...types, ...possible.map(r => ({ ...r, kind: 'Possible' as const }))];
+  }
 }
 
 // Git grep keeps the search in the selected tree, including a staged-only
@@ -334,16 +456,32 @@ async function github(
 export async function explore(
   files: PatchFile[],
   full: Map<string, { old?: string; new?: string }>,
-  search: Search
+  search: Search,
+  sem?: string
 ): Promise<Impact> {
   const collected = collect(files, full);
   let scope = 'Changed files';
   if (collected.symbols.length) {
     try {
-      scope = 'github' in search ? await github(search, collected) : await local(search, collected);
+      if ('github' in search) scope = await github(search, collected);
+      else if (sem) {
+        try {
+          scope = await trackedSources(search, collected);
+        } catch {
+          scope = (await local(search, collected)) + ' · sem limited to changed files';
+        }
+      } else scope = await local(search, collected);
     } catch {
       scope = 'Changed files only · repository search unavailable';
     }
   }
-  return { scope, symbols: index(collected), extended: true };
+  const symbols = index(collected);
+  if (sem && symbols.length) {
+    try {
+      await resolveCallers(sem, collected.sources, symbols);
+    } catch {
+      scope += ' · sem graph unavailable';
+    }
+  }
+  return { scope, symbols, extended: true };
 }

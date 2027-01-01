@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 type Options = {
   cwd: string;
+  env?: NodeJS.ProcessEnv;
   locale?: string;
   input?: string;
   timeout?: number;
@@ -53,7 +54,7 @@ export function runBytes(program: string, args: string[], options: Options): Pro
         killSignal: 'SIGKILL',
         windowsHide: true,
         env: {
-          ...process.env,
+          ...(options.env ?? process.env),
           ...(options.locale && { LC_ALL: options.locale }),
           GIT_OPTIONAL_LOCKS: '0',
           GIT_TERMINAL_PROMPT: '0',

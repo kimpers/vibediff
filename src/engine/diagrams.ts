@@ -14,12 +14,22 @@ export function diagrams(view: Walkthrough) {
   for (const [title, edges] of [
     ['Architecture', view.architecture],
     ['Call trace', view.trace],
+    ['Static calls', view.staticCalls],
   ] as const) {
     if (!edges.length) continue;
     const ids = Array.from(new Set(edges.flatMap(edge => [edge.from, edge.to])));
-    const modules = ids.map(id => view.modules.find(m => m.file === id)!);
+    const modules = ids.map(
+      id =>
+        view.modules.find(m => m.file === id) ?? {
+          file: id,
+          name: view.files
+            .find(f => f.id === id)!
+            .path.split('/')
+            .pop()!,
+        }
+    );
     const lines =
-      title === 'Architecture'
+      title !== 'Call trace'
         ? [
             'flowchart TD',
             ...modules.map(m => m.file + '["' + plain(m.name) + '"]'),

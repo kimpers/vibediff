@@ -4,8 +4,11 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { parsePatch } from 'diff';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { cli, example, harness, source } from './harness.ts';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cli, example, gitFixture, harness, source } from './harness.ts';
+import { engines } from '../src/engine/engines.ts';
+import { reviewRequest } from '../src/engine/review.ts';
+import type { Report } from '../src/engine/session.ts';
 
 const test = base.extend<{ h: ReturnType<typeof harness> }>({
   h: async ({}, use) => {
@@ -677,3 +680,162 @@ test('review since last pass highlights revised lines and reveals hidden evidenc
   await page.getByRole('button', { name: 'Show all files' }).click();
   await expect(page.locator('[data-change=f4]')).toBeVisible();
 });
+
+// Explicit opt-in keeps the normal suite offline even on a clean machine.
+if (process.env.VIBEDIFF_TEST_ENGINES)
+  test('sem and diffr preserve staged evidence and comment lines in the inline card', async ({ page, h }) => {
+    const { sem, diffr } = await engines();
+    if (!sem || !diffr) throw new Error('Install the pinned tools with node dist/cli.mjs engines --install');
+    Object.assign(h.env, { VIBEDIFF_SEM: sem.path, VIBEDIFF_DIFFR: diffr.path });
+    const repo = join(h.cwd, 'repo');
+    mkdirSync(repo);
+    const { git, write } = gitFixture(repo);
+    git('config', 'grep.column', 'true');
+    const before = `export function page(size: number) {
+  const label = "Ä⛵" + 32;
+  const n = size > 2;
+  return n ? label : "";
+}
+
+export function isEmpty(rows: string[]) {
+  return !rows.length;
+}
+
+export function formatName(a:string) { return a.trim(); }
+
+export class Inbox {
+  render() { return "empty"; }
+}
+export class Outbox {
+  render() { return "empty"; }
+}
+`;
+    const caller = `import { page as count } from './page';
+export function load(n: number) {
+  return count(n) || "missing";
+}
+`;
+    const rust =
+      'pub fn extensions() -> Vec<i32> {\n    vec![1]\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn supports_quarto() {\n        assert_eq!(extensions(), vec![1]);\n    }\n}\n';
+    write('page.ts', before);
+    write('client.ts', caller);
+    write('lib.rs', rust);
+    write('old.ts', 'export function dropMe(){ return 1; }\n');
+    write(
+      'other.ts',
+      'const hash = { page: (x: number) => x };\nexport function request(x:number){ return hash.page(x); }\n'
+    );
+    write(
+      'page.test.ts',
+      "import { load } from './client';\nimport { test } from 'node:test';\ntest('it_renders_all_items', () => assert.equal(load(3), 'Ä⛵32'));\n"
+    );
+    git('add', '.');
+    git('commit', '-qm', 'test: base');
+    write(
+      'page.ts',
+      before
+        .replace('32', '34')
+        .replace('size >', 'size >=')
+        .replace('isEmpty', 'hasNoRows')
+        .replaceAll('"empty"', '"none"')
+        .replace('a.trim()', '    a.trim()')
+    );
+    write('client.ts', caller.replace('missing', 'none'));
+    write('lib.rs', rust.replace('vec![1]', 'vec![1, 2]'));
+    write(
+      'extra.test.ts',
+      `import { test } from 'node:test';
+import { load } from './client';
+test('it_handles_absence', () => {
+  const value = load(0);
+  assert.ok(value);
+  assert.equal(value, 'none');
+  assert.notEqual(value, 'missing');
+});
+`
+    );
+    git('rm', '-q', 'old.ts');
+    git('add', '.');
+    write('client.ts', 'export function localOnly(){return "UNSTAGED";}\n');
+    const status = git('status', '--porcelain');
+    const { file, session } = h.run('--repo', repo, '--staged', '--callers', '--connect', '--no-serve');
+    expect(git('status', '--porcelain')).toEqual(status);
+    const report: Report = JSON.parse(readFileSync(join(file, '..', 'story.json'), 'utf8'));
+    expect(report.analysis).toEqual({ sem: sem.version, diffr: diffr.version, files: 5, eligible: 5 });
+    expect(report.warnings).toEqual([]);
+    expect(report.files.find(f => f.path === 'old.ts')?.entities?.[0]).toMatchObject({
+      name: 'dropMe',
+      change: 'deleted',
+      line: 1,
+      side: 'old',
+    });
+    const rustFn = report.impact!.symbols.find(s => s.name === 'extensions')!;
+    expect(rustFn.references).toMatchObject([{ name: 'supports_quarto', kind: 'Test' }]);
+    const prompt = reviewRequest(report);
+    for (const output of [prompt, readFileSync(file, 'utf8')]) {
+      expect(output).toContain('load calls page');
+      expect(output).not.toMatch(/UNSTAGED|it_renders_all_items|hash\.page/);
+    }
+
+    const client = new Client({ name: 'engine-host-fixture', version: '1' });
+    try {
+      await client.connect(
+        new StdioClientTransport({ command: process.execPath, args: [cli, 'mcp'], env: h.env })
+      );
+      const summary = await client.callTool({ name: 'vibediff_open', arguments: { session } });
+      const { contents } = await client.readResource({ uri: 'ui://vibediff/story.html' });
+      if (!('text' in contents[0])) throw new Error('Missing Story HTML');
+      const html = contents[0].text;
+      await page.exposeFunction('callTool', (input: { name: string; arguments: Record<string, unknown> }) =>
+        client.callTool(input)
+      );
+      await page.setViewportSize({ width: 728, height: 880 });
+      const view = await mount(page, html, session, summary);
+      await expect(view.getByRole('img', { name: 'Static calls' })).toBeVisible();
+      const change = view.locator('[data-change]').filter({ hasText: 'hasNoRows' });
+      await expect(change.locator('.symbol-links code').filter({ hasText: 'render()' })).toHaveText([
+        'Inbox.render()',
+        'Outbox.render()',
+      ]);
+      const lines = change.locator('[data-row]');
+      const count = report.files.find(f => f.path === 'page.ts')!.rows.length;
+      await expect(lines).toHaveCount(count);
+      await expect(change.locator('[data-new="2"] code')).toHaveText('  const label = "Ä⛵" + 34;');
+      await expect(change.locator('[data-new="2"] mark')).toHaveText('34');
+      await change.getByRole('button', { name: 'Explore callers of page', exact: true }).click();
+      const dialog = view.getByRole('dialog');
+      await expect(dialog).toContainText('it_renders_all_items → load → page');
+      await dialog.getByRole('button', { name: 'Possible matches 1' }).click();
+      await expect(dialog.locator('section')).toContainText('hash.page');
+      await dialog.getByRole('button', { name: 'Close dialog' }).click();
+      await change.getByRole('button', { name: 'Fold regions' }).click();
+      await expect(change.locator('[data-new="2"]')).toHaveCount(0);
+      await change.getByRole('button', { name: 'Split diff' }).click();
+      await expect(change.locator('[data-old="2"]')).toHaveCount(0);
+      await change.locator('.entities summary').click();
+      await expect(change.locator('.entities')).toContainText('isEmpty → hasNoRows');
+      await expect(change.locator('.entities')).toContainText('structure unchanged');
+      await change.locator('.entities button').filter({ hasText: 'page' }).click();
+      await expect(change.locator('[data-new="2"].selected')).toBeVisible();
+      await change.getByRole('button', { name: 'Comment on old line 2', exact: true }).click();
+      await change.getByLabel('Line comment').fill('What happens at the boundary?');
+      await change.getByRole('button', { name: 'Send to T3' }).click();
+      await expect(change.locator('.discussion')).toContainText('A third item proves another page exists.');
+      const sent = h.events().find(e => e.args[1] === 'send')!;
+      expect(sent.args[2]).toBe('origin');
+      const payload = JSON.parse(sent.input.split('\n\n').at(-1)!);
+      expect(payload.selection).toBe('old L2');
+      expect(payload.excerpt).toContain('"Ä⛵" + 32;');
+      await change.getByRole('button', { name: 'Unified diff' }).click();
+      await expect(lines).toHaveCount(count);
+      const tests = view.locator('[data-change]').filter({ hasText: 'it_handles_absence' });
+      await expect(tests.locator('.file-category')).toContainText('diffr · test');
+      await tests.locator('.diff-toggle').click();
+      await tests.getByRole('button', { name: 'Fold regions' }).click();
+      await expect(tests.locator('[data-new="3"]')).toContainText('it_handles_absence');
+      await tests.getByRole('button', { name: /Expand test body/ }).click();
+      await expect(tests.locator('[data-new="4"]')).toContainText('load(0)');
+    } finally {
+      await client.close();
+    }
+  });

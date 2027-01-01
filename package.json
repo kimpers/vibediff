@@ -1,12 +1,13 @@
 {
   "name": "vibediff",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit",
     "test": "npm run check && npm run build && node --test tests/*.test.mjs && playwright test",
+    "test:engines": "npm run build && VIBEDIFF_TEST_ENGINES=1 playwright test --grep 'sem and diffr'",
     "prepack": "npm run build",
     "example": "npm run build && node scripts/example.mjs",
     "package": "npm run build && npm pack --ignore-scripts --pack-destination dist",

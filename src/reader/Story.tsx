@@ -34,7 +34,7 @@ import { commentRules, label, lineLabel, pending, quote } from '../selection';
 import { Stats } from '../Patch';
 import { DiscussionDiff, group, type Target } from './Discussions';
 import { Architecture, CopyText, Finding, TestNames, TestSearch } from './Evidence';
-import { Behavior, Callers, EarlierNotes, Intent, LastPass, type SymbolMatch } from './Changes';
+import { Behavior, Callers, EarlierNotes, Entities, Intent, LastPass, type SymbolMatch } from './Changes';
 import { messageId, ReviewDrafts, type LocalDraft } from './Batch';
 
 type File = Report['files'][number];
@@ -121,6 +121,7 @@ const short = (s: string) => (/^[a-f0-9]{40,64}$/.test(s) ? s.slice(0, 8) : s);
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Could not save the review.');
 function Source({ data, bridge, raw }: { data: ReaderData; bridge: Bridge; raw: () => void }) {
   const { report, thread, threadUrl } = data;
+  const { analysis } = report;
   const sshCommand = `vibediff serve ${data.session} --ssh HOST --open`;
   const browserRequest = `$vibediff open ${data.session} in the T3 browser`;
   const again = `$vibediff review changes since ${data.session}`;
@@ -163,6 +164,18 @@ function Source({ data, bridge, raw }: { data: ReaderData; bridge: Bridge; raw: 
         </dd>
         <dt>Reviewer</dt>
         <dd>{report.generator}</dd>
+        <dt>Analysis</dt>
+        <dd>
+          {analysis ? (
+            <>
+              sem {analysis.sem ?? 'unavailable'} · diffr {analysis.diffr ?? 'unavailable'}
+              <br />
+              {analysis.files} of {analysis.eligible} eligible files supplied
+            </>
+          ) : (
+            'Line diff and name matching'
+          )}
+        </dd>
         <dt>Comments</dt>
         <dd>
           {threadUrl ? (
@@ -548,6 +561,8 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
             <span class={'category ' + file.kind.toLowerCase().split(' ')[0]}>{file.kind}</span>
             {file.status !== 'Modified' && <span>{file.status}</span>}
             {file.mode && <code>{file.mode}</code>}
+            {!!file.structure?.tags.length && <span>diffr · {file.structure.tags.join(' · ')}</span>}
+            {file.structure?.fallback && <span>Line diff</span>}
             {revision && (
               <span class={'revision ' + revision.status}>
                 {revision.status === 'New' ? 'New this pass' : revision.status}
@@ -600,12 +615,18 @@ export function Story({ data, bridge }: { data: ReaderData; bridge: Bridge }) {
                 request={requestTest}
               />
             ))}
+          <Entities {...{ report, file, jump }} />
           {!!functions?.length && (
             <div class="symbol-links">
               <GitFork size={15} /> Explore callers
               {functions.map((symbol, i) => (
-                <button key={i} onClick={() => show(symbol)} aria-label={'Explore callers of ' + symbol.name}>
-                  <code>{symbol.name}()</code> <span>{symbol.references.length}</span>
+                <button
+                  key={i}
+                  onClick={() => show(symbol)}
+                  aria-label={'Explore callers of ' + (symbol.qualified ?? symbol.name)}
+                >
+                  <code>{symbol.qualified ?? symbol.name}()</code> <span>{symbol.references.length}</span>
+                  {symbol.references.some(r => r.via) && <FlaskConical size={13} aria-label="Test path" />}
                   <ArrowUpRight />
                 </button>
               ))}
